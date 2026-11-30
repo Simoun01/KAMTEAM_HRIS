@@ -4,6 +4,44 @@ Newest first. One entry per decision that someone could reasonably question
 later. The decisions of the Electron era are in the archive described in the
 last entry.
 
+## 2026-12-01 — Map the two usertypes onto existing roles, and seed from a script
+
+**Reason:** The working accounts were specified as "systemadmin" and "HRIS".
+Neither is a role the database knows, and adding two enum values meaning the
+same as roles already in `role_permissions` would give two names for one set of
+privileges. `systemadmin` is therefore `HR Administrator` — Siedel Cabrales,
+Michael — and `HRIS` is `HR Manager` — Darlene Buates: day-to-day HR work,
+payroll readable but not writable, no account administration. The original job
+title is kept in the account's `app_metadata.usertype`, so the wording is not
+lost.
+
+They are seeded by `scripts/seed-accounts.js` rather than `seed.sql`, because
+Supabase Auth holds the passwords: a login written by SQL would have no usable
+password.
+
+**Impact:** Changing a level later is a role change on the Accounts screen, not
+a migration. Giving the `HRIS` label privileges of its own would mean a new
+enum value and its own rows in `role_permissions`.
+
+## 2026-12-01 — Seed the password that was asked for, and say what is wrong with it
+
+**Reason:** The starting password was specified directly. It has no symbol, so
+it fails the ten-character mixed-class policy in `src/lib/schemas.js`. The
+seeding script holds the service-role key and is run by the owner, so it
+provisions what was asked rather than quietly substituting something else — and
+prints exactly which rule the password misses.
+
+**Alternatives considered:** Dropping the symbol requirement so it passes.
+Rejected — weakening the policy for every future account is a larger decision
+than one starting password, and it would be made silently.
+
+**Impact:** Neither holder can re-set that same password from the Change
+password dialog, which enforces the policy. The value is the default in
+`scripts/seed-accounts.js`, which is in the repository and therefore known to
+anyone who can read it: `SEED_PASSWORD` overrides it, and `--force-change`
+requires a compliant password at first sign-in. It is not repeated in the
+documentation, to keep the number of copies down.
+
 ## 2026-12-01 — Host on Vercel as one serverless function, not a container
 
 **Reason:** Deployment is a GitHub import with no infrastructure to run, which

@@ -81,13 +81,35 @@ in-process instead of calling the Auth API on every request.
 
 ```bash
 npm install
-npm run bootstrap          # creates the first HR Administrator
+npm run seed:accounts      # creates the two working accounts
 npm start                  # http://localhost:8080
 ```
 
-`npm run bootstrap` prints a generated password once if you did not set
-`BOOTSTRAP_ADMIN_PASSWORD`, and marks the account as needing a password change
-at first sign-in.
+`npm run seed:accounts` provisions:
+
+| Sign in with | Name | Usertype | Role the database enforces |
+|---|---|---|---|
+| `siedel.cabrales@kamteam.ph` | Siedel Cabrales, Michael | systemadmin | HR Administrator |
+| `darlene.buates@kamteam.ph` | Darlene Buates | HRIS | HR Manager |
+
+The starting password is the default in `scripts/seed-accounts.js`. Re-running
+is safe: an existing account has its password, name and role corrected rather
+than duplicated, and its open sessions are ended.
+
+**Change that password before this holds real records.** It is in the
+repository, so anyone who can read the repository knows it, and it does not
+meet this system's own policy (no symbol) — the accounts work, but neither
+holder can set that same password again from the Change password dialog, which
+enforces the policy. Either way out is one command:
+
+```bash
+SEED_PASSWORD='<a strong one>' npm run seed:accounts
+npm run seed:accounts -- --force-change   # or make each choose at first sign-in
+```
+
+`npm run bootstrap` is the other way in: it creates a single HR Administrator
+from `BOOTSTRAP_ADMIN_EMAIL`, generating a strong password and printing it
+once. Use it when you want an administrator that is not one of the two above.
 
 ### 4. Bring the old data across (optional)
 
@@ -119,7 +141,8 @@ to put them in the private bucket.
 |---|---|
 | `npm start` | Runs the web server. |
 | `npm run dev` | Same, restarting on change. |
-| `npm run bootstrap` | Creates or repairs the HR Administrator account. |
+| `npm run seed:accounts` | Creates or repairs the two named accounts above. |
+| `npm run bootstrap` | Creates or repairs a single HR Administrator from `.env`. |
 | `npm run import:legacy` | Imports the desktop edition's JSON store. |
 | `npm run db:push` | Applies pending migrations to the linked project. |
 | `npm run db:reset` | Rebuilds a local database from the migrations and seed. |
@@ -199,7 +222,7 @@ src/
 supabase/
   migrations/             0001 schema · 0002 security · 0003 logic · 0004 RPC · 0005 views and storage
   seed.sql                demo records, safe to re-run
-scripts/                  bootstrap, legacy import, pre-flight check
+scripts/                  account seeding, legacy import, pre-flight check
 tests/web/run.js          the suite
 docs/                     architecture, security, data model
 api/index.js              Vercel entry: exports the same Express app
@@ -264,9 +287,9 @@ Vercel and turns both on by itself, preview deployments included.
 ### 4. Point Supabase at the deployment
 
 In Supabase → Authentication → URL Configuration, set the **Site URL** to your
-production URL. Then run `npm run bootstrap` **locally**, with your `.env`
-pointing at the same Supabase project — it creates the first administrator in
-the database, which is shared by every deployment.
+production URL. Then run `npm run seed:accounts` **locally**, with your `.env`
+pointing at the same Supabase project — accounts live in the database, which
+every deployment shares, so this is done once rather than per environment.
 
 ### 5. Check it
 

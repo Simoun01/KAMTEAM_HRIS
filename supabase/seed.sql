@@ -1,7 +1,22 @@
 -- =====================================================================
--- Demo data. Safe to re-run: every insert is keyed and idempotent.
--- Accounts are NOT created here (passwords belong to Supabase Auth);
--- run `npm run bootstrap` for the administrator account.
+-- Seed records. Safe to re-run: every insert is keyed and idempotent.
+--
+-- Accounts are NOT seeded here, and cannot be: Supabase Auth holds the
+-- passwords (bcrypt), so a login created by SQL would have no usable
+-- password. Seed the people with:
+--
+--     npm run seed:accounts
+--
+-- which provisions, as set out in scripts/seed-accounts.js:
+--
+--   siedel.cabrales@kamteam.ph   Siedel Cabrales, Michael
+--                                systemadmin -> HR Administrator
+--   darlene.buates@kamteam.ph    Darlene Buates
+--                                HRIS        -> HR Manager
+--
+-- The role on the right is what role_permissions and every policy in
+-- migration 0002 actually enforce; the label on the left is the job title
+-- it was asked for under.
 -- =====================================================================
 
 insert into employees (id, employee_no, first_name, last_name, email, phone, department, position,

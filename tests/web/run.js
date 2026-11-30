@@ -334,6 +334,51 @@ test('http', 'a malformed JSON body is a 400, not a stack trace', async () => {
 });
 
 // ---------------------------------------------------------------------------
+// Seeded accounts
+// ---------------------------------------------------------------------------
+
+const seedScript = fs.readFileSync(path.join(ROOT, 'scripts', 'seed-accounts.js'), 'utf8');
+const seededRoles = [...seedScript.matchAll(/email: '([^']+)'[\s\S]{0,200}?role: '([^']+)'/g)]
+  .map(([, email, role]) => ({ email, role }));
+
+test('accounts', 'the seeded accounts carry roles the permission matrix knows', () => {
+  assert.strictEqual(seededRoles.length, 2, 'expected two seeded accounts');
+  const matrixRoles = new Set((sql.match(/\('([^']+)','[a-z_]+',(?:true|false)/g) || [])
+    .map(entry => entry.slice(2, entry.indexOf("',")) ));
+  for (const { email, role } of seededRoles) {
+    assert.ok(schemas.enums.ROLES.includes(role), `${email}: ${role} is not a role`);
+    assert.ok(matrixRoles.has(role), `${email}: ${role} has no rows in role_permissions`);
+  }
+});
+
+test('accounts', 'seed.sql documents the same accounts the script provisions', () => {
+  const seedSql = fs.readFileSync(path.join(ROOT, 'supabase', 'seed.sql'), 'utf8');
+  for (const { email, role } of seededRoles) {
+    assert.ok(seedSql.includes(email), `seed.sql does not mention ${email}`);
+    assert.ok(seedSql.includes(role), `seed.sql does not mention the ${role} role`);
+  }
+});
+
+test('accounts', 'the seed password exists in one place only, and is overridable', () => {
+  // Read the default out of the script rather than repeating it here: one
+  // copy in the repository is the point of this test.
+  const [, seedPassword] = seedScript.match(/process\.env\.SEED_PASSWORD \|\| '([^']+)'/) || [];
+  assert.ok(seedPassword, 'the seed script should fall back to a default password');
+
+  const elsewhere = [
+    ...fs.readdirSync(path.join(ROOT, 'src', 'routes')).map(name => path.join(ROOT, 'src', 'routes', name)),
+    path.join(ROOT, 'src', 'middleware', 'auth.js'),
+    path.join(ROOT, 'src', 'lib', 'schemas.js'),
+    path.join(ROOT, 'README.md'),
+    path.join(ROOT, 'supabase', 'seed.sql')
+  ];
+  for (const file of elsewhere) {
+    assert.ok(!fs.readFileSync(file, 'utf8').includes(seedPassword),
+      `${path.basename(file)} repeats the seed password`);
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Serverless entry point
 // ---------------------------------------------------------------------------
 
