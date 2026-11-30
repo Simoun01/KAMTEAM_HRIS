@@ -342,7 +342,9 @@ const seededRoles = [...seedScript.matchAll(/email: '([^']+)'[\s\S]{0,200}?role:
   .map(([, email, role]) => ({ email, role }));
 
 test('accounts', 'the seeded accounts carry roles the permission matrix knows', () => {
-  assert.strictEqual(seededRoles.length, 2, 'expected two seeded accounts');
+  assert.ok(seededRoles.length >= 2, 'expected the seeded accounts to be listed');
+  assert.ok(seededRoles.some(account => account.role === 'HR Administrator'),
+    'at least one seeded account must be able to administer the system');
   const matrixRoles = new Set((sql.match(/\('([^']+)','[a-z_]+',(?:true|false)/g) || [])
     .map(entry => entry.slice(2, entry.indexOf("',")) ));
   for (const { email, role } of seededRoles) {

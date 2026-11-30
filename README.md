@@ -85,11 +85,13 @@ npm run seed:accounts      # creates the two working accounts
 npm start                  # http://localhost:8080
 ```
 
-`npm run seed:accounts` provisions:
+`npm run seed:accounts` provisions three accounts — two administrators and one
+HR manager:
 
 | Sign in with | Name | Usertype | Role the database enforces |
 |---|---|---|---|
-| `siedel.cabrales@kamteam.ph` | Siedel Cabrales, Michael | systemadmin | HR Administrator |
+| `siedel.cabrales@kamteam.ph` | Siedel Cabrales | systemadmin | HR Administrator |
+| `michael@kamteam.ph` | Michael | systemadmin | HR Administrator |
 | `darlene.buates@kamteam.ph` | Darlene Buates | HRIS | HR Manager |
 
 The starting password is the default in `scripts/seed-accounts.js`. Re-running

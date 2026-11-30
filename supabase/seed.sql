@@ -9,7 +9,9 @@
 --
 -- which provisions, as set out in scripts/seed-accounts.js:
 --
---   siedel.cabrales@kamteam.ph   Siedel Cabrales, Michael
+--   siedel.cabrales@kamteam.ph   Siedel Cabrales
+--                                systemadmin -> HR Administrator
+--   michael@kamteam.ph           Michael
 --                                systemadmin -> HR Administrator
 --   darlene.buates@kamteam.ph    Darlene Buates
 --                                HRIS        -> HR Manager

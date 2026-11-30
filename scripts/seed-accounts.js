@@ -32,7 +32,13 @@ const dryRun = process.argv.includes('--dry-run');
 const ACCOUNTS = [
   {
     email: 'siedel.cabrales@kamteam.ph',
-    full_name: 'Siedel Cabrales, Michael',
+    full_name: 'Siedel Cabrales',
+    usertype: 'systemadmin',
+    role: 'HR Administrator'
+  },
+  {
+    email: 'michael@kamteam.ph',
+    full_name: 'Michael',
     usertype: 'systemadmin',
     role: 'HR Administrator'
   },

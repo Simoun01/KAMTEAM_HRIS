@@ -9,11 +9,15 @@ last entry.
 **Reason:** The working accounts were specified as "systemadmin" and "HRIS".
 Neither is a role the database knows, and adding two enum values meaning the
 same as roles already in `role_permissions` would give two names for one set of
-privileges. `systemadmin` is therefore `HR Administrator` — Siedel Cabrales,
-Michael — and `HRIS` is `HR Manager` — Darlene Buates: day-to-day HR work,
-payroll readable but not writable, no account administration. The original job
-title is kept in the account's `app_metadata.usertype`, so the wording is not
-lost.
+privileges. `systemadmin` is therefore `HR Administrator` — Siedel Cabrales and
+Michael, two people, both with full control — and `HRIS` is `HR Manager` —
+Darlene Buates: day-to-day HR work, payroll readable but not writable, no
+account administration. The original job title is kept in the account's
+`app_metadata.usertype`, so the wording is not lost.
+
+Two administrators is deliberate and worth noting: either can disable the
+other, and `src/routes/accounts.js` refuses to demote the last active one, so
+the pair cannot lock the organisation out of its own system.
 
 They are seeded by `scripts/seed-accounts.js` rather than `seed.sql`, because
 Supabase Auth holds the passwords: a login written by SQL would have no usable
