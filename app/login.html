@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Sign in · KAM TEAM HRIS</title>
+  <link rel="stylesheet" href="/css/app.css">
+  <link rel="icon" href="/brand/icon.png" type="image/png">
+</head>
+<body class="auth-page">
+  <main class="auth-card">
+    <div class="brand">
+      <img class="brand-mark" src="/brand/icon.png" alt="" width="38" height="38">
+      <span class="brand-text">
+        <strong>KAM TEAM HRIS</strong>
+        <small>Human Resource Information System</small>
+      </span>
+    </div>
+
+    <h1>Sign in</h1>
+    <p id="notice" class="auth-notice" hidden></p>
+
+    <form id="login-form" novalidate>
+      <label class="field">
+        <span class="field-label">Work email</span>
+        <input id="email" name="email" type="email" autocomplete="username" required autofocus>
+      </label>
+      <label class="field">
+        <span class="field-label">Password</span>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+      </label>
+      <p id="error" class="form-error" hidden></p>
+      <button id="submit" class="btn btn-primary btn-block" type="submit">Sign in</button>
+    </form>
+
+    <ul class="auth-facts">
+      <li>Sign-in attempts are limited per account and per address, and a lockout is recorded.</li>
+      <li>Your session is held in cookies the page cannot read, and expires on its own.</li>
+      <li>Every change you make is recorded in the audit trail with your account against it.</li>
+    </ul>
+  </main>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="/js/login.js"></script>
+</body>
+</html>

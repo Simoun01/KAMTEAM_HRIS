@@ -1,0 +1,6 @@
+# Keep the repository LF regardless of who checks it out; Vercel builds on
+# Linux, and a stray CRLF in a shell script breaks there.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.png binary
+*.ico binary

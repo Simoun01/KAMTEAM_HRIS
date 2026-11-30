@@ -1,0 +1,14 @@
+# Nothing here is needed to serve the application, and the first two must
+# never leave this machine: they hold the desktop edition's HR records.
+data/
+storage/
+
+supabase/
+docs/
+tests/
+scripts/
+deploy/
+README.md
+.env
+.env.*
+!.env.example

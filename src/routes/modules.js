@@ -1,0 +1,358 @@
+'use strict';
+/**
+ * The HR modules. Each one is the standard REST shape from _crud.js plus
+ * whatever that module needs on top: a CSV export for employees, the leave
+ * decision, payslip release, document upload, the compensation rules.
+ */
+const express = require('express');
+const { z } = require('zod');
+const { crudRouter } = require('./_crud');
+const schemas = require('../lib/schemas');
+const { requireAuth, requirePermission, requireRole } = require('../middleware/auth');
+const { validateBody, requireUuidParam } = require('../middleware/validate');
+const { writeLimiter } = require('../middleware/security');
+const { asyncRoute, unwrap } = require('../lib/http');
+const { HttpError } = require('../lib/errors');
+const { recordAudit } = require('../lib/audit');
+const { toCsv } = require('../lib/csv');
+
+const router = express.Router();
+
+// ----------------------------- employees ------------------------------
+
+const employees = crudRouter({
+  table: 'employees',
+  module: 'employees',
+  schema: schemas.employee,
+  updateSchema: schemas.employee.partial(),
+  searchColumns: ['first_name', 'last_name', 'employee_no', 'email', 'position', 'department'],
+  filters: ['status', 'department'],
+  order: 'created_at'
+});
+
+const CSV_COLUMNS = [
+  'employee_no', 'first_name', 'last_name', 'email', 'phone', 'department', 'position',
+  'status', 'employee_category', 'hire_date', 'employment_type', 'salary_grade', 'salary', 'leave_balance'
+];
+
+employees.get('/export/csv', requireAuth, requirePermission('employees', 'read'), asyncRoute(async (req, res) => {
+  const rows = unwrap(
+    await req.auth.db.from('employees').select(CSV_COLUMNS.join(', ')).is('archived_at', null).order('employee_no'),
+    'Could not export employees'
+  );
+  await recordAudit(req, 'EXPORT_EMPLOYEES_CSV', { module: 'employees', details: `${rows.length} rows` });
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="employees-${new Date().toISOString().slice(0, 10)}.csv"`);
+  res.send(toCsv(CSV_COLUMNS, rows));
+}));
+
+router.use('/employees', employees);
+
+// ----------------------------- attendance -----------------------------
+
+const attendance = crudRouter({
+  table: 'attendance',
+  module: 'attendance',
+  schema: schemas.attendance,
+  updateSchema: schemas.attendance.partial(),
+  searchColumns: ['status', 'work_state', 'shift'],
+  filters: ['employee_id', 'status', 'work_state'],
+  order: 'work_date',
+  dateColumn: 'work_date',
+  embedEmployee: true
+});
+router.use('/attendance', attendance);
+
+// -------------------------------- leave -------------------------------
+
+const leave = crudRouter({
+  table: 'leave_requests',
+  module: 'leave',
+  schema: schemas.leave,
+  updateSchema: z.strictObject({
+    type: z.string().trim().max(60).optional(),
+    start_date: z.iso.date().optional(),
+    end_date: z.iso.date().optional(),
+    days: z.coerce.number().min(0.5).max(365).optional(),
+    reason: z.string().trim().max(2000).optional(),
+    status: z.enum(schemas.enums.LEAVE_STATUS).optional()
+  }),
+  searchColumns: ['type', 'reason'],
+  filters: ['employee_id', 'status', 'type'],
+  order: 'start_date',
+  dateColumn: 'start_date',
+  embedEmployee: true
+});
+
+/**
+ * Approving or rejecting goes through the database function: deciding the
+ * request and charging the leave balance have to happen together, and two
+ * approvers acting at once must not both succeed.
+ */
+leave.post('/:id/decision', writeLimiter, requireAuth, requirePermission('leave', 'write'), requireUuidParam(),
+  validateBody(schemas.leaveDecision), asyncRoute(async (req, res) => {
+    const data = unwrap(
+      await req.auth.db.rpc('decide_leave', {
+        p_leave: req.params.id, p_status: req.body.status, p_note: req.body.note
+      }),
+      'Could not record the leave decision'
+    );
+    res.json({ data });
+  }));
+
+router.use('/leave', leave);
+
+// ----------------------------- recruitment ----------------------------
+
+const applicants = crudRouter({
+  table: 'applicants',
+  module: 'applicants',
+  schema: schemas.applicant,
+  updateSchema: schemas.applicant.partial(),
+  searchColumns: ['name', 'email', 'position', 'source'],
+  filters: ['stage'],
+  order: 'created_at'
+});
+
+/**
+ * Hiring an applicant creates the employee record and links the two, so the
+ * pipeline and the directory cannot drift apart.
+ */
+applicants.post('/:id/hire', writeLimiter, requireAuth, requirePermission('employees', 'write'), requireUuidParam(),
+  validateBody(schemas.employee), asyncRoute(async (req, res) => {
+    const applicant = unwrap(
+      await req.auth.db.from('applicants').select('*').eq('id', req.params.id).maybeSingle(),
+      'Could not load the applicant'
+    );
+    if (!applicant) throw new HttpError(404, 'Applicant not found');
+    if (applicant.hired_employee_id) throw new HttpError(409, 'This applicant has already been hired');
+
+    const employee = unwrap(
+      await req.auth.db.from('employees').insert(req.body).select('*').single(),
+      'Could not create the employee record'
+    );
+    unwrap(
+      await req.auth.db.from('applicants')
+        .update({ stage: 'Hired', hired_employee_id: employee.id }).eq('id', applicant.id).select('id').single(),
+      'The employee was created but the applicant could not be updated'
+    );
+    await recordAudit(req, 'APPLICANT_HIRED', {
+      module: 'applicants', recordId: applicant.id, details: `${applicant.name} -> ${employee.employee_no}`
+    });
+    res.status(201).json({ data: { applicant_id: applicant.id, employee } });
+  }));
+
+router.use('/applicants', applicants);
+
+const onboarding = crudRouter({
+  table: 'onboarding',
+  module: 'onboarding',
+  schema: schemas.onboarding,
+  updateSchema: schemas.onboarding.partial(),
+  searchColumns: ['owner', 'notes'],
+  filters: ['employee_id', 'status'],
+  order: 'start_date',
+  dateColumn: 'start_date',
+  embedEmployee: true
+});
+router.use('/onboarding', onboarding);
+
+// ------------------------------- payroll ------------------------------
+
+const payroll = crudRouter({
+  table: 'payroll',
+  module: 'payroll',
+  schema: schemas.payroll,
+  updateSchema: schemas.payroll.partial(),
+  searchColumns: ['period', 'status', 'notes'],
+  filters: ['employee_id', 'status', 'period'],
+  order: 'created_at',
+  embedEmployee: true
+});
+
+payroll.post('/:id/release', writeLimiter, requireAuth, requirePermission('payroll', 'write'), requireUuidParam(),
+  validateBody(schemas.payrollRelease), asyncRoute(async (req, res) => {
+    const data = unwrap(
+      await req.auth.db.rpc('release_payslip', { p_payroll: req.params.id, p_release: req.body.release }),
+      'Could not change the payslip release'
+    );
+    res.json({ data });
+  }));
+
+router.use('/payroll', payroll);
+
+// ------------------------- compensation rules -------------------------
+// Rates are versioned by effective date: a change applies from its date
+// forward and never rewrites payroll for an earlier period.
+
+const payrollRules = express.Router();
+payrollRules.use(requireAuth);
+
+payrollRules.get('/', requirePermission('payroll_rules', 'read'), asyncRoute(async (req, res) => {
+  const versions = unwrap(
+    await req.auth.db.from('payroll_rule_versions').select('*').order('effective_from', { ascending: true }),
+    'Could not load the compensation rules'
+  );
+  const today = new Date().toISOString().slice(0, 10);
+  const current = [...versions].reverse().find(v => v.effective_from <= today) || versions[0] || null;
+  res.json({ data: { versions, current } });
+}));
+
+payrollRules.post('/', writeLimiter, requirePermission('payroll_rules', 'write'),
+  validateBody(schemas.payrollRules), asyncRoute(async (req, res) => {
+    const { effective_from: effectiveFrom, note, categories } = req.body;
+    // One version per date: saving the same date again replaces it.
+    const data = unwrap(
+      await req.auth.db.from('payroll_rule_versions')
+        .upsert({
+          effective_from: effectiveFrom, note, categories,
+          created_by: req.auth.userId, created_by_email: req.auth.email
+        }, { onConflict: 'effective_from' })
+        .select('*').single(),
+      'Could not save the compensation rules'
+    );
+    // Rates changed: re-run the payroll trigger over the live rows it affects.
+    const { error } = await req.auth.db.from('payroll')
+      .update({ updated_at: new Date().toISOString() })
+      .is('archived_at', null)
+      .or(`week_end.gte.${effectiveFrom},week_end.is.null`);
+    if (error) {
+      return res.status(207).json({
+        data,
+        warning: 'The rules were saved, but existing payroll rows could not be recalculated: ' + error.message
+      });
+    }
+    res.status(201).json({ data });
+  }));
+
+payrollRules.delete('/:id', writeLimiter, requirePermission('payroll_rules', 'delete'), requireUuidParam(),
+  asyncRoute(async (req, res) => {
+    const versions = unwrap(
+      await req.auth.db.from('payroll_rule_versions').select('id').limit(2),
+      'Could not load the compensation rules'
+    );
+    if (versions.length <= 1) throw new HttpError(409, 'At least one set of compensation rules must remain');
+    const removed = unwrap(
+      await req.auth.db.from('payroll_rule_versions').delete().eq('id', req.params.id).select('id').maybeSingle(),
+      'Could not delete that rules version'
+    );
+    if (!removed) throw new HttpError(404, 'Rules version not found');
+    res.json({ data: { ok: true, id: removed.id } });
+  }));
+
+router.use('/payroll-rules', payrollRules);
+
+// ----------------------------- performance ----------------------------
+
+router.use('/performance', crudRouter({
+  table: 'performance_reviews',
+  module: 'performance',
+  schema: schemas.performance,
+  updateSchema: schemas.performance.partial(),
+  searchColumns: ['period', 'reviewer', 'notes'],
+  filters: ['employee_id', 'status', 'period'],
+  order: 'created_at',
+  embedEmployee: true
+}));
+
+// ---------------------------- announcements ---------------------------
+
+router.use('/announcements', crudRouter({
+  table: 'announcements',
+  module: 'announcements',
+  schema: schemas.announcement,
+  updateSchema: schemas.announcement.partial(),
+  searchColumns: ['title', 'message', 'audience'],
+  filters: ['status', 'audience'],
+  order: 'publish_date',
+  dateColumn: 'publish_date'
+}));
+
+// -------------------------------- tasks -------------------------------
+
+router.use('/tasks', crudRouter({
+  table: 'tasks',
+  module: 'tasks',
+  schema: schemas.task,
+  updateSchema: schemas.task.partial(),
+  searchColumns: ['title', 'assigned_to', 'notes'],
+  filters: ['status', 'priority', 'employee_id'],
+  order: 'due_date',
+  dateColumn: 'due_date',
+  embedEmployee: true
+}));
+
+// --------------------------- portal requests --------------------------
+
+const portalRequests = express.Router();
+portalRequests.use(requireAuth);
+
+portalRequests.get('/', requirePermission('portal_requests', 'read'), asyncRoute(async (req, res) => {
+  const data = unwrap(
+    await req.auth.db.from('portal_requests')
+      .select('*, employee:employees!portal_requests_employee_id_fkey(id, employee_no, first_name, last_name, department)')
+      .order('created_at', { ascending: false }).limit(300),
+    'Could not load employee requests'
+  );
+  res.json({ data });
+}));
+
+portalRequests.post('/:id/decision', writeLimiter, requirePermission('portal_requests', 'write'), requireUuidParam(),
+  validateBody(schemas.portalRequestDecision), asyncRoute(async (req, res) => {
+    const data = unwrap(
+      await req.auth.db.from('portal_requests')
+        .update({
+          status: req.body.status, response: req.body.response,
+          decided_by: req.auth.userId, decided_at: new Date().toISOString()
+        })
+        .eq('id', req.params.id).eq('status', 'Pending')
+        .select('*').maybeSingle(),
+      'Could not record the decision'
+    );
+    if (!data) throw new HttpError(409, 'That request has already been decided, or you may not decide it');
+    res.json({ data });
+  }));
+
+router.use('/portal-requests', portalRequests);
+
+// ------------------------------ settings ------------------------------
+
+const settings = express.Router();
+settings.use(requireAuth);
+
+settings.get('/', asyncRoute(async (req, res) => {
+  const rows = unwrap(await req.auth.db.from('app_settings').select('key, value, updated_at'), 'Could not load settings');
+  res.json({ data: Object.fromEntries(rows.map(r => [r.key, r.value])) });
+}));
+
+settings.put('/:key', writeLimiter, requirePermission('settings', 'write'),
+  validateBody(schemas.settingUpdate), asyncRoute(async (req, res) => {
+    const key = String(req.params.key || '');
+    if (!/^[a-z][a-z0-9_]{1,40}$/.test(key)) throw new HttpError(400, 'Invalid setting name');
+    const data = unwrap(
+      await req.auth.db.from('app_settings')
+        .upsert({ key, value: req.body.value, updated_by: req.auth.userId, updated_at: new Date().toISOString() },
+                { onConflict: 'key' })
+        .select('key, value').single(),
+      'Could not save that setting'
+    );
+    res.json({ data });
+  }));
+
+router.use('/settings', settings);
+
+// -------------------------- module maintenance ------------------------
+// Archive, restore and permanent delete live on each module's routes.
+// Resetting a whole module is the one destructive operation left, and it
+// needs the HR Administrator plus the module name typed as confirmation.
+
+router.post('/maintenance/reset/:module', writeLimiter, requireAuth, requireRole('HR Administrator'),
+  validateBody(schemas.moduleReset), asyncRoute(async (req, res) => {
+    const data = unwrap(
+      await req.auth.db.rpc('reset_module', { p_module: req.params.module, p_confirm: req.body.confirm }),
+      'Could not reset that module'
+    );
+    res.json({ data });
+  }));
+
+module.exports = router;

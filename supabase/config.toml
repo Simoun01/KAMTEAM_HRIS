@@ -1,0 +1,56 @@
+# Supabase CLI configuration for local development.
+#   supabase start      run Postgres, Auth, Storage and Studio locally
+#   supabase db reset   apply every migration, then seed.sql
+#   supabase db push    apply pending migrations to the linked project
+project_id = "kam-team-hris"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "storage", "graphql_public"]
+# The app schema holds helper functions only; it is deliberately not exposed.
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+shadow_port = 54320
+major_version = 15
+
+[studio]
+enabled = true
+port = 54323
+
+[storage]
+enabled = true
+file_size_limit = "25MiB"
+
+[auth]
+enabled = true
+site_url = "http://localhost:8080"
+additional_redirect_urls = ["http://localhost:8080"]
+jwt_expiry = 3600
+enable_refresh_token_rotation = true
+refresh_token_reuse_interval = 10
+# HR provisions accounts; nobody signs themselves up.
+enable_signup = false
+enable_manual_linking = false
+
+[auth.email]
+enable_signup = false
+double_confirm_changes = true
+enable_confirmations = false
+# Supabase Auth hashes passwords with bcrypt; the application never sees them.
+max_frequency = "1m"
+
+[auth.email.smtp]
+# Set this up before using password-reset emails in production.
+enabled = false
+
+# Copies the HRIS role into every access token (see migration 0002).
+[auth.hook.custom_access_token]
+enabled = true
+uri = "pg-functions://postgres/public/custom_access_token_hook"
+
+[analytics]
+enabled = false

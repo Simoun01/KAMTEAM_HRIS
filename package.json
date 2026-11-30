@@ -1,0 +1,31 @@
+{
+  "name": "kam-team-hris-web",
+  "version": "2.0.0",
+  "private": true,
+  "description": "KAM TEAM HRIS: web-based human resource information system on Supabase Postgres, with role-based access enforced by row level security, dated payroll rules applied in the database, and an append-only audit trail.",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "bootstrap": "node scripts/bootstrap-admin.js",
+    "import:legacy": "node scripts/import-legacy-data.js",
+    "db:push": "supabase db push",
+    "db:reset": "supabase db reset",
+    "check": "node scripts/check.js",
+    "test": "node tests/web/run.js"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.120.0",
+    "compression": "^1.8.2",
+    "cookie-parser": "^1.4.7",
+    "dotenv": "^18.0.10",
+    "express": "^4.22.3",
+    "express-rate-limit": "^8.7.5",
+    "helmet": "^8.3.0",
+    "multer": "^2.5.0",
+    "zod": "^4.6.7"
+  },
+  "license": "MIT",
+  "productName": "KAM TEAM HRIS",
+  "author": "KAM Team"
+}

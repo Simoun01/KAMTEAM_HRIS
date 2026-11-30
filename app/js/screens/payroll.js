@@ -1,0 +1,323 @@
+import { api } from '../api.js';
+import { resourceScreen } from '../resource.js';
+import { el, fmt, badge, modal, toast, toastError, card, table, clear, spinner, confirmAction } from '../ui.js';
+import { can, employeeOptions, employeeById } from '../state.js';
+
+const today = () => new Date().toISOString().slice(0, 10);
+const thisMonth = () => today().slice(0, 7);
+const PAYROLL_STATUS = ['Draft', 'Ready', 'Sent to Finance', 'Paid', 'On Hold'];
+
+const employeeCell = row => {
+  const employee = row.employee || employeeById(row.employee_id);
+  if (!employee) return '—';
+  return el('div', { class: 'cell-person' }, [
+    el('strong', { text: fmt.name(employee) }),
+    el('small', { text: `${employee.employee_no} · ${row.employee_category}` })
+  ]);
+};
+
+// -------------------------------- payroll ------------------------------
+
+export const payrollScreen = resourceScreen({
+  module: 'payroll',
+  title: 'Payroll',
+  subtitle: 'Rates, base pay, overtime and net pay are computed by the database from the rules in force for the period.',
+  createLabel: 'Add payroll row',
+  filters: [{ name: 'status', label: 'All statuses', options: PAYROLL_STATUS }],
+  columns: () => [
+    { label: 'Employee', render: employeeCell },
+    { label: 'Period', key: 'period' },
+    {
+      label: 'Inputs',
+      render: row => el('small', {
+        class: 'muted', text: row.employee_category === 'Team Leader'
+          ? `fixed ${fmt.money(row.manual_fixed_amount)}`
+          : row.employee_category.endsWith('Trainee')
+            ? `${row.trainee_paid_days} day(s) @ ${fmt.money(row.trainee_daily_rate)}`
+            : `${row.onsite_hours_per_week}h on-site @ ${fmt.money(row.onsite_rate_per_hour)}, ${row.wfh_hours_per_week}h WFH @ ${fmt.money(row.wfh_rate_per_hour)}, ${row.overtime_hours}h OT @ ${fmt.money(row.overtime_rate_per_hour)}`
+      })
+    },
+    { label: 'Base', align: 'right', render: row => fmt.money(row.base_salary) },
+    { label: 'Overtime', align: 'right', render: row => fmt.money(row.overtime) },
+    { label: 'Benefits', align: 'right', render: row => fmt.money(row.benefits_total) },
+    { label: 'Net pay', align: 'right', render: row => el('strong', { text: fmt.money(row.final_salary) }) },
+    { label: 'Status', render: row => badge(row.status) },
+    { label: 'Portal', render: row => badge(row.portal_released ? 'Released' : 'Withheld') }
+  ],
+  fields: row => {
+    const category = row?.employee_category
+      || (row?.employee_id ? employeeById(row.employee_id)?.employee_category : null)
+      || 'Regular';
+    return [
+      { name: 'employee_id', label: 'Employee', type: 'select', options: employeeOptions(), required: true },
+      { name: 'period', label: 'Period', required: true, value: thisMonth(), hint: 'YYYY-MM, or a specific date' },
+      { name: 'week_start', label: 'Week start', type: 'date' },
+      { name: 'week_end', label: 'Week end', type: 'date', hint: 'Decides which rate version applies' },
+      { type: 'section', label: 'Hours and days worked' },
+      { name: 'onsite_hours_per_week', label: 'On-site hours', type: 'number', step: '0.01', min: '0', value: 0 },
+      { name: 'wfh_hours_per_week', label: 'Work-from-home hours', type: 'number', step: '0.01', min: '0', value: 0 },
+      { name: 'overtime_hours', label: 'Overtime hours', type: 'number', step: '0.01', min: '0', value: 0 },
+      { name: 'trainee_paid_days', label: 'Trainee paid days', type: 'number', min: '0', max: '7', value: 0, hint: 'Used for B-Trainee and P-Trainee' },
+      { name: 'manual_fixed_amount', label: 'Fixed amount', type: 'number', step: '0.01', min: '0', value: 0, hint: 'Used for Team Leader' },
+      { type: 'section', label: 'Adjustments' },
+      { name: 'bonus', label: 'Bonus', type: 'number', step: '0.01', min: '0', value: 0 },
+      { name: 'deductions', label: 'Deductions', type: 'number', step: '0.01', min: '0', value: 0 },
+      { type: 'section', label: 'Statutory contributions (deducted from net pay)' },
+      { name: 'benefit_sss_selected', label: 'Deduct SSS', type: 'checkbox' },
+      { name: 'benefit_sss', label: 'SSS amount', type: 'number', step: '0.01', min: '0', value: 0 },
+      { name: 'benefit_pagibig_selected', label: 'Deduct PAG-IBIG', type: 'checkbox' },
+      { name: 'benefit_pagibig', label: 'PAG-IBIG amount', type: 'number', step: '0.01', min: '0', value: 0 },
+      { name: 'benefit_philhealth_selected', label: 'Deduct PhilHealth', type: 'checkbox' },
+      { name: 'benefit_philhealth', label: 'PhilHealth amount', type: 'number', step: '0.01', min: '0', value: 0 },
+      { type: 'section', label: `Status — this row is calculated as ${category}` },
+      { name: 'status', label: 'Status', type: 'select', options: PAYROLL_STATUS },
+      { name: 'notes', label: 'Notes', type: 'textarea', full: true }
+    ];
+  },
+  toPayload: values => ({
+    ...values,
+    week_start: values.week_start || null,
+    week_end: values.week_end || null
+  }),
+  rowActions: (row, reload) => {
+    if (!can('payroll', 'write')) return [];
+    const release = async () => {
+      const next = !row.portal_released;
+      if (next && !['Ready', 'Sent to Finance', 'Paid'].includes(row.status)) {
+        toast('Mark the row Ready before releasing it to the employee', 'warn');
+        return;
+      }
+      try {
+        await api.post(`/api/payroll/${row.id}/release`, { release: next });
+        toast(next ? 'Payslip released to the employee portal' : 'Payslip withdrawn', 'good');
+        reload();
+      } catch (error) { toastError(error); }
+    };
+    return [[row.portal_released ? 'Withdraw' : 'Release', release, row.portal_released ? 'warn' : 'good']];
+  },
+  beforeTable(container, rows, reload) {
+    const totals = rows.reduce((sum, row) => ({
+      base: sum.base + Number(row.base_salary || 0),
+      overtime: sum.overtime + Number(row.overtime || 0),
+      net: sum.net + Number(row.final_salary || 0)
+    }), { base: 0, overtime: 0, net: 0 });
+
+    const tools = el('div', { class: 'inline-tools' }, [
+      el('span', { class: 'muted', text: `Shown: base ${fmt.money(totals.base)} · overtime ${fmt.money(totals.overtime)} · net ${fmt.money(totals.net)}` })
+    ]);
+    if (can('payroll', 'write') && can('attendance')) {
+      tools.append(el('button', {
+        class: 'btn btn-ghost btn-sm', type: 'button', text: 'Generate from attendance',
+        onclick: () => generateFromAttendance(reload)
+      }));
+    }
+    container.append(tools);
+  }
+});
+
+/**
+ * Builds payroll rows for a date range out of recorded attendance: on-site and
+ * work-from-home hours, overtime, and paid days for trainees. The amounts are
+ * still calculated by the database.
+ */
+async function generateFromAttendance(reload) {
+  const values = await modal({
+    title: 'Generate payroll from attendance',
+    description: 'Reads attendance in the range and creates one Draft payroll row per employee with hours worked. Existing rows for the period are left alone.',
+    submitLabel: 'Generate',
+    fields: [
+      { name: 'from', label: 'From date', type: 'date', required: true, value: today().slice(0, 8) + '01' },
+      { name: 'to', label: 'To date', type: 'date', required: true, value: today() },
+      { name: 'period', label: 'Payroll period label', required: true, value: thisMonth() }
+    ]
+  });
+  if (!values) return;
+
+  try {
+    const { data } = await api.list('attendance', { from: values.from, to: values.to, limit: 1000 });
+    const perEmployee = new Map();
+    for (const row of data || []) {
+      const entry = perEmployee.get(row.employee_id) || {
+        onsite: 0, wfh: 0, overtime: 0, days: 0,
+        category: row.employee_category || employeeById(row.employee_id)?.employee_category || 'Regular'
+      };
+      const hours = Number(row.total_hours || 0);
+      if (row.work_state === 'Work From Home') entry.wfh += hours; else entry.onsite += hours;
+      entry.overtime += Number(row.overtime_hours || 0);
+      if (['Present', 'Late', 'Half Day'].includes(row.status)) entry.days += 1;
+      perEmployee.set(row.employee_id, entry);
+    }
+    if (!perEmployee.size) {
+      toast('No attendance found in that range', 'warn');
+      return;
+    }
+
+    let created = 0;
+    const problems = [];
+    for (const [employeeId, entry] of perEmployee) {
+      const payload = {
+        employee_id: employeeId,
+        period: values.period,
+        week_start: values.from,
+        week_end: values.to,
+        employee_category: entry.category,
+        onsite_hours_per_week: Number(entry.onsite.toFixed(2)),
+        wfh_hours_per_week: Number(entry.wfh.toFixed(2)),
+        overtime_hours: Number(entry.overtime.toFixed(2)),
+        trainee_paid_days: Math.min(7, entry.days),
+        status: 'Draft'
+      };
+      try {
+        await api.create('payroll', payload);
+        created += 1;
+      } catch (error) {
+        problems.push(`${fmt.name(employeeById(employeeId))}: ${error.message}`);
+      }
+    }
+    toast(`${created} payroll row(s) created${problems.length ? `, ${problems.length} skipped` : ''}`,
+      created ? 'good' : 'warn');
+    if (problems.length) console.info('[payroll] skipped rows:', problems);
+    reload();
+  } catch (error) {
+    toastError(error);
+  }
+}
+
+// -------------------------- compensation rules -------------------------
+
+export async function payrollRulesScreen(container) {
+  clear(container).append(spinner());
+  try {
+    const { data } = await api.get('/api/payroll-rules');
+    const { versions, current } = data;
+
+    const summary = current ? el('div', { class: 'stat-grid' }, [
+      stat('In force since', fmt.date(current.effective_from)),
+      stat('Regular — on site', fmt.money(current.categories.Regular.onsite_rate) + ' /hour'),
+      stat('Regular — work from home', fmt.money(current.categories.Regular.wfh_rate) + ' /hour'),
+      stat('Regular — overtime', current.categories.Regular.overtime_enabled
+        ? fmt.money(current.categories.Regular.overtime_rate) + ' /hour' : 'disabled'),
+      stat('B-Trainee', `${fmt.money(current.categories['B-Trainee'].daily_rate)} /day, max ${current.categories['B-Trainee'].max_paid_days}`),
+      stat('P-Trainee', `${fmt.money(current.categories['P-Trainee'].daily_rate)} /day, max ${current.categories['P-Trainee'].max_paid_days}`),
+      stat('Team Leader', 'fixed amount per row')
+    ]) : el('p', { class: 'empty', text: 'No compensation rules are configured.' });
+
+    const tools = el('div', { class: 'tools' });
+    if (can('payroll_rules', 'write')) {
+      tools.append(el('button', {
+        class: 'btn btn-primary', type: 'button', text: '+ New rate version',
+        onclick: () => openRulesForm(current, container)
+      }));
+    }
+
+    const versionTable = table([
+      { label: 'Effective from', render: row => fmt.date(row.effective_from) },
+      { label: 'Regular (on site / WFH / OT)', render: row => `${fmt.money(row.categories.Regular.onsite_rate)} / ${fmt.money(row.categories.Regular.wfh_rate)} / ${row.categories.Regular.overtime_enabled ? fmt.money(row.categories.Regular.overtime_rate) : '—'}` },
+      { label: 'B-Trainee', render: row => `${fmt.money(row.categories['B-Trainee'].daily_rate)} × ${row.categories['B-Trainee'].max_paid_days}d` },
+      { label: 'P-Trainee', render: row => `${fmt.money(row.categories['P-Trainee'].daily_rate)} × ${row.categories['P-Trainee'].max_paid_days}d` },
+      { label: 'Note', key: 'note' },
+      { label: 'Saved by', render: row => `${row.created_by_email || 'system'}${row.created_at ? ' · ' + fmt.date(row.created_at) : ''}` },
+      {
+        label: '', align: 'right',
+        render: row => (can('payroll_rules', 'delete') && versions.length > 1
+          ? el('button', {
+            class: 'btn btn-sm btn-danger', type: 'button', text: 'Delete',
+            onclick: async () => {
+              const ok = await confirmAction({
+                title: 'Delete this rate version?',
+                message: 'Payroll rows in periods covered by this version will be recalculated with the version before it.',
+                confirmLabel: 'Delete version'
+              });
+              if (!ok) return;
+              try {
+                await api.del(`/api/payroll-rules/${row.id}`);
+                toast('Rate version deleted', 'good');
+                payrollRulesScreen(container);
+              } catch (error) { toastError(error); }
+            }
+          })
+          : el('span'))
+      }
+    ], [...versions].reverse(), { empty: 'No versions yet.' });
+
+    clear(container).append(
+      card('Compensation rules in force', 'A rate change applies from its effective date forward and never rewrites payroll already calculated for an earlier period.', summary, tools),
+      card('Rate history', 'Each version is kept so any past payslip can be explained.', versionTable)
+    );
+  } catch (error) {
+    clear(container).append(el('p', { class: 'form-error', text: error.message }));
+  }
+}
+
+const stat = (label, value) => el('div', { class: 'stat' }, [
+  el('span', { class: 'stat-label', text: label }),
+  el('strong', { class: 'stat-value', text: String(value) })
+]);
+
+async function openRulesForm(current, container) {
+  const base = current?.categories || {};
+  const regular = base.Regular || {};
+  const bTrainee = base['B-Trainee'] || {};
+  const pTrainee = base['P-Trainee'] || {};
+
+  const values = await modal({
+    title: 'New compensation rate version',
+    description: 'These rates take effect on the date you choose. Earlier periods keep the rates they were paid with.',
+    submitLabel: 'Save version',
+    wide: true,
+    fields: [
+      { name: 'effective_from', label: 'Effective from', type: 'date', required: true, value: today() },
+      { name: 'note', label: 'Note', placeholder: 'Reason for the change' },
+      { type: 'section', label: 'Regular — paid by the hour' },
+      { name: 'onsite_rate', label: 'On-site rate per hour', type: 'number', step: '0.01', min: '0', required: true, value: regular.onsite_rate ?? 75 },
+      { name: 'wfh_rate', label: 'Work-from-home rate per hour', type: 'number', step: '0.01', min: '0', required: true, value: regular.wfh_rate ?? 18.75 },
+      { name: 'overtime_rate', label: 'Overtime rate per hour', type: 'number', step: '0.01', min: '0', required: true, value: regular.overtime_rate ?? 40 },
+      { name: 'overtime_enabled', label: 'Overtime is paid', type: 'checkbox', value: regular.overtime_enabled !== false },
+      { name: 'wfh_weekdays_only', label: 'Work from home on weekdays only', type: 'checkbox', value: regular.wfh_weekdays_only !== false },
+      { type: 'section', label: 'B-Trainee — paid by the day' },
+      { name: 'b_daily_rate', label: 'Daily rate', type: 'number', step: '0.01', min: '0', required: true, value: bTrainee.daily_rate ?? 150 },
+      { name: 'b_max_paid_days', label: 'Maximum paid days per week', type: 'number', min: '0', max: '7', required: true, value: bTrainee.max_paid_days ?? 5 },
+      { name: 'b_weekdays_only', label: 'Weekdays only', type: 'checkbox', value: bTrainee.weekdays_only !== false },
+      { name: 'b_onsite_only', label: 'On-site only', type: 'checkbox', value: bTrainee.onsite_only !== false },
+      { type: 'section', label: 'P-Trainee — paid by the day' },
+      { name: 'p_daily_rate', label: 'Daily rate', type: 'number', step: '0.01', min: '0', required: true, value: pTrainee.daily_rate ?? 250 },
+      { name: 'p_max_paid_days', label: 'Maximum paid days per week', type: 'number', min: '0', max: '7', required: true, value: pTrainee.max_paid_days ?? 5 },
+      { name: 'p_weekdays_only', label: 'Weekdays only', type: 'checkbox', value: pTrainee.weekdays_only !== false },
+      { name: 'p_onsite_only', label: 'On-site only', type: 'checkbox', value: pTrainee.onsite_only !== false },
+      { type: 'section', label: 'Team Leader — fixed amount entered on each payroll row' },
+      { name: 'tl_description', label: 'Note for this category', value: base['Team Leader']?.description || '' }
+    ]
+  });
+  if (!values) return;
+
+  const payload = {
+    effective_from: values.effective_from,
+    note: values.note,
+    categories: {
+      'Regular': {
+        type: 'hourly', label: 'Regular', description: '',
+        onsite_rate: values.onsite_rate, wfh_rate: values.wfh_rate, overtime_rate: values.overtime_rate,
+        wfh_weekdays_only: values.wfh_weekdays_only, overtime_enabled: values.overtime_enabled
+      },
+      'B-Trainee': {
+        type: 'daily', label: 'B-Trainee', description: '',
+        daily_rate: values.b_daily_rate, max_paid_days: values.b_max_paid_days,
+        weekdays_only: values.b_weekdays_only, onsite_only: values.b_onsite_only
+      },
+      'P-Trainee': {
+        type: 'daily', label: 'P-Trainee', description: '',
+        daily_rate: values.p_daily_rate, max_paid_days: values.p_max_paid_days,
+        weekdays_only: values.p_weekdays_only, onsite_only: values.p_onsite_only
+      },
+      'Team Leader': { type: 'manual', label: 'Team Leader', description: values.tl_description }
+    }
+  };
+
+  try {
+    const result = await api.post('/api/payroll-rules', payload);
+    toast(result?.warning || 'Rate version saved; live payroll recalculated', result?.warning ? 'warn' : 'good');
+    payrollRulesScreen(container);
+  } catch (error) {
+    toastError(error);
+  }
+}

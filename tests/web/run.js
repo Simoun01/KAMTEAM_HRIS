@@ -1,0 +1,535 @@
+#!/usr/bin/env node
+'use strict';
+/**
+ * Test suite for the web edition. Runs offline: no Supabase project is
+ * needed. It checks the parts that decide whether the security holds —
+ * token verification, request validation, the session and CSRF middleware,
+ * the response headers — and asserts the invariants the SQL migrations are
+ * supposed to keep.
+ *
+ *   npm test
+ */
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const http = require('http');
+const crypto = require('crypto');
+
+// Stand-in configuration: enough for the modules to load, pointing nowhere.
+process.env.NODE_ENV = 'test';
+process.env.SUPABASE_URL = process.env.SUPABASE_URL || 'https://test-project.supabase.co';
+process.env.SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY || 'test-anon-key';
+process.env.SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || 'test-service-key';
+process.env.SUPABASE_JWT_SECRET = 'test-jwt-secret-value-for-the-suite';
+process.env.SECURE_COOKIES = 'false';
+process.env.PORT = '0';
+
+const ROOT = path.join(__dirname, '..', '..');
+const results = { passed: 0, failed: 0 };
+
+// A deliberately small harness: a list of [group, name, fn].
+const tests = [];
+const test = (group, name, fn) => tests.push({ group, name, fn });
+
+// ---------------------------------------------------------------------------
+// JWT verification
+// ---------------------------------------------------------------------------
+const { verifyHS256, decode, secondsUntilExpiry } = require(path.join(ROOT, 'src/lib/jwt'));
+
+const SECRET = process.env.SUPABASE_JWT_SECRET;
+const b64 = object => Buffer.from(JSON.stringify(object)).toString('base64url');
+function signToken(claims, { secret = SECRET, alg = 'HS256' } = {}) {
+  const header = b64({ alg, typ: 'JWT' });
+  const payload = b64(claims);
+  const signature = crypto.createHmac('sha256', secret).update(`${header}.${payload}`).digest('base64url');
+  return `${header}.${payload}.${signature}`;
+}
+const futureClaims = (extra = {}) => ({
+  sub: '11111111-1111-4111-8111-000000000001',
+  email: 'hr@example.com',
+  exp: Math.floor(Date.now() / 1000) + 600,
+  app_metadata: { hris_role: 'HR Administrator' },
+  ...extra
+});
+
+test('jwt', 'accepts a token signed with the project secret', () => {
+  const result = verifyHS256(signToken(futureClaims()), SECRET);
+  assert.ok(result.claims, 'expected the claims back');
+  assert.strictEqual(result.claims.app_metadata.hris_role, 'HR Administrator');
+});
+
+test('jwt', 'rejects a token signed with another secret', () => {
+  const result = verifyHS256(signToken(futureClaims(), { secret: 'not-the-secret' }), SECRET);
+  assert.strictEqual(result.error, 'signature');
+});
+
+test('jwt', 'rejects a token whose payload was edited after signing', () => {
+  const token = signToken(futureClaims({ app_metadata: { hris_role: 'Viewer' } }));
+  const [header, , signature] = token.split('.');
+  const tampered = [header, b64(futureClaims({ app_metadata: { hris_role: 'HR Administrator' } })), signature].join('.');
+  assert.strictEqual(verifyHS256(tampered, SECRET).error, 'signature');
+});
+
+test('jwt', 'rejects an expired token', () => {
+  const result = verifyHS256(signToken(futureClaims({ exp: Math.floor(Date.now() / 1000) - 5 })), SECRET);
+  assert.strictEqual(result.error, 'expired');
+});
+
+test('jwt', 'refuses the "none" algorithm', () => {
+  const header = b64({ alg: 'none', typ: 'JWT' });
+  const payload = b64(futureClaims());
+  assert.strictEqual(verifyHS256(`${header}.${payload}.`, SECRET).error, 'algorithm');
+});
+
+test('jwt', 'decode reads claims but is not treated as verification', () => {
+  const token = signToken(futureClaims());
+  assert.strictEqual(decode(token).email, 'hr@example.com');
+  assert.ok(secondsUntilExpiry(token) > 0 && secondsUntilExpiry(token) <= 600);
+});
+
+// ---------------------------------------------------------------------------
+// Request validation
+// ---------------------------------------------------------------------------
+const schemas = require(path.join(ROOT, 'src/lib/schemas'));
+
+test('schemas', 'payroll rejects client-supplied amounts', () => {
+  const result = schemas.payroll.safeParse({
+    employee_id: '11111111-1111-4111-8111-000000000001',
+    period: '2026-12',
+    final_salary: 999999,
+    base_salary: 999999
+  });
+  assert.strictEqual(result.success, false, 'computed payroll columns must not be accepted');
+  const fields = result.error.issues.map(issue => issue.message).join(' ');
+  assert.match(fields, /Unrecognized key/);
+});
+
+test('schemas', 'payroll accepts the inputs it should', () => {
+  const result = schemas.payroll.safeParse({
+    employee_id: '11111111-1111-4111-8111-000000000001',
+    period: '2026-12',
+    onsite_hours_per_week: '32',
+    wfh_hours_per_week: '8',
+    overtime_hours: '4'
+  });
+  assert.ok(result.success, JSON.stringify(result.error?.issues));
+  assert.strictEqual(result.data.onsite_hours_per_week, 32);
+  assert.strictEqual(result.data.status, 'Draft');
+});
+
+test('schemas', 'password policy requires length and mixed classes', () => {
+  const password = schemas.password();
+  for (const weak of ['short1A!', 'alllowercase1!', 'ALLUPPERCASE1!', 'NoDigitsHere!', 'NoSymbol123abc']) {
+    assert.strictEqual(password.safeParse(weak).success, false, `${weak} should be refused`);
+  }
+  assert.ok(password.safeParse('Str0ng-Passphrase!').success);
+});
+
+test('schemas', 'employee email is normalised and required fields enforced', () => {
+  const result = schemas.employee.safeParse({
+    employee_no: 'EMP-1', first_name: ' Ana ', last_name: 'Cruz',
+    email: 'ANA@Example.COM ', department: 'IT', hire_date: '2026-01-05'
+  });
+  assert.ok(result.success);
+  assert.strictEqual(result.data.email, 'ana@example.com');
+  assert.strictEqual(result.data.first_name, 'Ana');
+  assert.strictEqual(schemas.employee.safeParse({ employee_no: 'EMP-1' }).success, false);
+});
+
+test('schemas', 'leave rejects an end date before the start', () => {
+  const base = {
+    employee_id: '11111111-1111-4111-8111-000000000001',
+    type: 'Vacation Leave', start_date: '2026-12-10', end_date: '2026-12-01', days: 1
+  };
+  assert.strictEqual(schemas.leave.safeParse(base).success, false);
+  assert.ok(schemas.leave.safeParse({ ...base, end_date: '2026-12-12', days: 3 }).success);
+});
+
+test('schemas', 'compensation rules keep each category formula type', () => {
+  const categories = {
+    'Regular': { type: 'hourly', label: 'Regular', onsite_rate: 75, wfh_rate: 18.75, overtime_rate: 40 },
+    'B-Trainee': { type: 'daily', label: 'B-Trainee', daily_rate: 150, max_paid_days: 5 },
+    'P-Trainee': { type: 'daily', label: 'P-Trainee', daily_rate: 250, max_paid_days: 5 },
+    'Team Leader': { type: 'manual', label: 'Team Leader' }
+  };
+  assert.ok(schemas.payrollRules.safeParse({ effective_from: '2026-12-01', categories }).success);
+  const swapped = { ...categories, 'Regular': { type: 'manual', label: 'Regular' } };
+  assert.strictEqual(schemas.payrollRules.safeParse({ effective_from: '2026-12-01', categories: swapped }).success, false);
+});
+
+test('schemas', 'an Employee account must be linked to an employee record', () => {
+  const base = { email: 'a@b.com', full_name: 'A B', password: 'Str0ng-Passphrase!' };
+  assert.strictEqual(schemas.account.safeParse({ ...base, role: 'Employee' }).success, false);
+  assert.ok(schemas.account.safeParse({
+    ...base, role: 'Employee', employee_id: '11111111-1111-4111-8111-000000000001'
+  }).success);
+  assert.ok(schemas.account.safeParse({ ...base, role: 'Viewer' }).success);
+});
+
+// ---------------------------------------------------------------------------
+// CSV export
+// ---------------------------------------------------------------------------
+const { csvCell, toCsv } = require(path.join(ROOT, 'src/lib/csv'));
+
+test('csv', 'quotes a formula so a spreadsheet does not run it', () => {
+  assert.strictEqual(csvCell('=HYPERLINK("http://x","click")'), '"\'=HYPERLINK(""http://x"",""click"")"');
+  assert.strictEqual(csvCell('+1-555'), '"\'+1-555"');
+  assert.strictEqual(csvCell('Ana Cruz'), '"Ana Cruz"');
+  assert.strictEqual(csvCell(null), '""');
+});
+
+test('csv', 'builds a document with a header row', () => {
+  const output = toCsv(['a', 'b'], [{ a: 1, b: 'two' }]);
+  assert.strictEqual(output, 'a,b\r\n"1","two"');
+});
+
+// ---------------------------------------------------------------------------
+// Middleware
+// ---------------------------------------------------------------------------
+const { csrfGuard, originGuard } = require(path.join(ROOT, 'src/middleware/security'));
+
+const fakeRequest = (overrides = {}) => ({
+  method: 'POST', path: '/api/employees', cookies: {}, headers: {}, protocol: 'http',
+  get(name) { return this.headers[String(name).toLowerCase()]; },
+  socket: { remoteAddress: '127.0.0.1' },
+  ...overrides
+});
+const runMiddleware = (middleware, req) => new Promise(resolve => {
+  middleware(req, { setHeader() {}, cookie() {} }, error => resolve(error || null));
+});
+
+test('middleware', 'CSRF guard lets a read through', async () => {
+  assert.strictEqual(await runMiddleware(csrfGuard, fakeRequest({ method: 'GET' })), null);
+});
+
+test('middleware', 'CSRF guard refuses a write with no token', async () => {
+  const error = await runMiddleware(csrfGuard, fakeRequest());
+  assert.ok(error, 'expected a rejection');
+  assert.strictEqual(error.status, 403);
+});
+
+test('middleware', 'CSRF guard refuses a mismatched token', async () => {
+  const error = await runMiddleware(csrfGuard, fakeRequest({
+    cookies: { hris_csrf: 'aaaaaaaaaaaaaaaa' }, headers: { 'x-csrf-token': 'bbbbbbbbbbbbbbbb' }
+  }));
+  assert.strictEqual(error.status, 403);
+});
+
+test('middleware', 'CSRF guard accepts a matching token', async () => {
+  const token = crypto.randomBytes(32).toString('base64url');
+  const error = await runMiddleware(csrfGuard, fakeRequest({
+    cookies: { hris_csrf: token }, headers: { 'x-csrf-token': token }
+  }));
+  assert.strictEqual(error, null);
+});
+
+test('middleware', 'origin guard refuses a cross-site write', async () => {
+  const error = await runMiddleware(originGuard, fakeRequest({
+    headers: { origin: 'https://attacker.example', host: 'hris.internal' }
+  }));
+  assert.ok(error && error.status === 403);
+});
+
+test('middleware', 'origin guard accepts a same-origin write', async () => {
+  const error = await runMiddleware(originGuard, fakeRequest({
+    headers: { origin: 'http://hris.internal', host: 'hris.internal' }
+  }));
+  assert.strictEqual(error, null);
+});
+
+// ---------------------------------------------------------------------------
+// The server, end to end over HTTP (no database)
+// ---------------------------------------------------------------------------
+const { app } = require(path.join(ROOT, 'src/server'));
+
+let server;
+let baseUrl;
+
+async function startServer() {
+  server = http.createServer(app);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  baseUrl = `http://127.0.0.1:${server.address().port}`;
+}
+const call = (method, pathname, { headers = {}, body } = {}) =>
+  fetch(baseUrl + pathname, {
+    method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+    body: body ? JSON.stringify(body) : undefined, redirect: 'manual'
+  });
+
+test('http', 'an unauthenticated read is refused with 401', async () => {
+  const response = await call('GET', '/api/employees');
+  assert.strictEqual(response.status, 401);
+  assert.strictEqual((await response.json()).error, 'Authentication required');
+});
+
+test('http', 'every API response carries the hardening headers', async () => {
+  const response = await call('GET', '/api/employees');
+  assert.strictEqual(response.headers.get('x-content-type-options'), 'nosniff');
+  assert.strictEqual(response.headers.get('x-frame-options'), 'DENY');
+  assert.strictEqual(response.headers.get('referrer-policy'), 'no-referrer');
+  assert.strictEqual(response.headers.get('cache-control'), 'no-store');
+  assert.ok(!response.headers.get('x-powered-by'), 'the server should not announce itself');
+  const csp = response.headers.get('content-security-policy') || '';
+  assert.match(csp, /default-src 'self'/);
+  assert.ok(!csp.includes("'unsafe-inline'"), 'the policy must not allow inline script');
+  assert.match(csp, /frame-ancestors 'none'/);
+  assert.match(response.headers.get('permissions-policy') || '', /camera=\(\)/);
+});
+
+test('http', 'a write with no CSRF token is refused before authentication is considered', async () => {
+  const response = await call('POST', '/api/employees', { body: { employee_no: 'EMP-9' } });
+  assert.strictEqual(response.status, 403);
+  assert.match((await response.json()).error, /CSRF/);
+});
+
+test('http', 'an unknown API route answers with JSON, not the application page', async () => {
+  const response = await call('GET', '/api/does-not-exist');
+  assert.strictEqual(response.status, 404);
+  assert.strictEqual((await response.json()).error, 'No such API route');
+});
+
+test('http', 'sign-in validates its input before touching the database', async () => {
+  const token = crypto.randomBytes(32).toString('base64url');
+  const response = await call('POST', '/api/auth/login', {
+    headers: { Cookie: `hris_csrf=${token}`, 'X-CSRF-Token': token },
+    body: { email: 'not-an-email', password: '' }
+  });
+  assert.strictEqual(response.status, 400);
+  const payload = await response.json();
+  assert.ok(Array.isArray(payload.fields) && payload.fields.length >= 1);
+});
+
+test('http', 'the session endpoint reports no session rather than failing', async () => {
+  const response = await call('GET', '/api/auth/session');
+  assert.strictEqual(response.status, 401);
+  assert.strictEqual((await response.json()).error, 'Not signed in');
+});
+
+test('http', 'health reports a degraded database instead of crashing', async () => {
+  const response = await call('GET', '/api/health');
+  assert.ok([200, 503].includes(response.status));
+  const payload = await response.json();
+  assert.ok(['ok', 'degraded'].includes(payload.status));
+  assert.ok(!('version' in payload), 'health should not advertise the build');
+});
+
+test('http', 'the sign-in page and the application shell are served', async () => {
+  for (const pathname of ['/', '/login', '/portal']) {
+    const response = await call('GET', pathname);
+    assert.strictEqual(response.status, 200, `${pathname} should be served`);
+    assert.match(response.headers.get('content-type') || '', /text\/html/);
+    assert.strictEqual(response.headers.get('cache-control'), 'no-store');
+  }
+});
+
+test('http', 'a malformed JSON body is a 400, not a stack trace', async () => {
+  const token = crypto.randomBytes(32).toString('base64url');
+  const response = await fetch(baseUrl + '/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: `hris_csrf=${token}`, 'X-CSRF-Token': token },
+    body: '{not json'
+  });
+  assert.strictEqual(response.status, 400);
+  assert.match((await response.json()).error, /not valid JSON/);
+});
+
+// ---------------------------------------------------------------------------
+// Serverless entry point
+// ---------------------------------------------------------------------------
+
+test('vercel', 'the function entry exports the same app, and starts no server', () => {
+  const exported = require(path.join(ROOT, 'api', 'index.js'));
+  assert.strictEqual(exported, app, 'api/index.js must export the Express app itself');
+  assert.strictEqual(typeof exported, 'function', 'Vercel calls the export as a request handler');
+});
+
+test('vercel', 'vercel.json routes every path to the function and ships the pages', () => {
+  const config = JSON.parse(fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8'));
+  assert.deepStrictEqual(config.rewrites, [{ source: '/(.*)', destination: '/api' }]);
+  assert.strictEqual(config.functions['api/index.js'].includeFiles, 'app/**',
+    'without this the deployed function has no pages to serve');
+});
+
+test('vercel', 'the deployment excludes the records and the migrations', () => {
+  const ignored = fs.readFileSync(path.join(ROOT, '.vercelignore'), 'utf8')
+    .split(/\r?\n/).map(line => line.trim()).filter(line => line && !line.startsWith('#'));
+  for (const entry of ['data/', 'storage/', '.env']) {
+    assert.ok(ignored.includes(entry), `${entry} must not be uploaded to the host`);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Migration invariants
+// ---------------------------------------------------------------------------
+const MIGRATIONS = path.join(ROOT, 'supabase', 'migrations');
+const sql = fs.readdirSync(MIGRATIONS).sort()
+  .map(name => fs.readFileSync(path.join(MIGRATIONS, name), 'utf8')).join('\n');
+
+const TABLES = [
+  'employees', 'profiles', 'attendance', 'leave_requests', 'applicants', 'onboarding',
+  'payroll', 'payroll_rule_versions', 'documents', 'performance_reviews', 'announcements',
+  'tasks', 'portal_requests', 'app_settings', 'audit_logs', 'security_events',
+  'login_attempts', 'user_sessions', 'role_permissions',
+  'attendance_weekly_summaries', 'payroll_weekly_summaries'
+];
+
+test('migrations', 'every table exists and has row level security enabled', () => {
+  for (const table of TABLES) {
+    assert.match(sql, new RegExp(`create table ${table} \\(`), `table ${table} is missing`);
+    assert.match(sql, new RegExp(`alter table ${table}\\s+enable row level security`),
+      `row level security is not enabled on ${table}`);
+  }
+});
+
+test('migrations', 'the audit trail has no insert, update or delete policy', () => {
+  const policies = sql.match(/create policy [a-z_]+ on audit_logs[\s\S]*?;/g) || [];
+  assert.ok(policies.length >= 1, 'expected a read policy on audit_logs');
+  for (const policy of policies) {
+    assert.match(policy, /for select/, 'audit_logs must only ever be readable');
+  }
+});
+
+test('migrations', 'anon is revoked and nothing is granted to it', () => {
+  assert.match(sql, /revoke all on all tables in schema public from anon/);
+  assert.ok(!/to anon(,|\s*;)/.test(sql.replace(/revoke[\s\S]*?;/g, '')),
+    'no privilege should be granted to the anon role');
+});
+
+test('migrations', 'payroll amounts are computed by a trigger, not supplied', () => {
+  assert.match(sql, /create trigger payroll_apply_rules\s+before insert or update on payroll/);
+  assert.match(sql, /new\.final_salary := round\(new\.base_salary \+ new\.overtime \+ new\.bonus/);
+});
+
+test('migrations', 'the original rates are carried over from the desktop edition', () => {
+  const regular = sql.match(/'Regular',\s+jsonb_build_object\([^)]*\)/)[0];
+  assert.match(regular, /'onsite_rate',75/);
+  assert.match(regular, /'wfh_rate',18\.75/);
+  assert.match(regular, /'overtime_rate',40/);
+  assert.match(sql, /'B-Trainee',\s+jsonb_build_object\('type','daily'[^)]*'daily_rate',150/);
+  assert.match(sql, /'P-Trainee',\s+jsonb_build_object\('type','daily'[^)]*'daily_rate',250/);
+});
+
+test('migrations', 'a released payslip is pinned to the figures released', () => {
+  assert.match(sql, /app\.payslip_key/);
+  assert.match(sql, /new\.portal_released := false/);
+});
+
+test('migrations', 'self-service functions re-check the caller', () => {
+  for (const fn of ['portal_clock_in', 'portal_clock_out', 'portal_request_leave',
+                    'portal_submit_request', 'portal_task_review']) {
+    const body = sql.match(new RegExp(`create or replace function public\\.${fn}[\\s\\S]*?\\$\\$;`));
+    assert.ok(body, `${fn} is missing`);
+    assert.match(body[0], /app\.require_employee\(\)/, `${fn} must resolve the caller's own employee record`);
+  }
+});
+
+test('migrations', 'HR operations check the permission matrix', () => {
+  for (const fn of ['decide_leave', 'release_payslip', 'set_archived', 'purge_record']) {
+    const body = sql.match(new RegExp(`create or replace function public\\.${fn}[\\s\\S]*?\\$\\$;`));
+    assert.ok(body, `${fn} is missing`);
+    assert.match(body[0], /app\.require\(/, `${fn} must check the permission matrix`);
+  }
+});
+
+test('migrations', 'every definer function pins an empty search path', () => {
+  const definers = sql.match(/create or replace function [\s\S]*?\$\$;/g) || [];
+  for (const body of definers) {
+    if (!/security definer/.test(body)) continue;
+    assert.match(body, /set search_path = ''/,
+      `a SECURITY DEFINER function does not pin its search path: ${body.slice(0, 90)}`);
+  }
+});
+
+test('migrations', 'the access-token hook is reachable only by the auth service', () => {
+  assert.match(sql, /grant execute on function public\.custom_access_token_hook\(jsonb\) to supabase_auth_admin/);
+  assert.match(sql, /revoke execute on function public\.custom_access_token_hook\(jsonb\) from authenticated, anon, public/);
+});
+
+test('migrations', 'the Employee role is granted nothing in the permission matrix', () => {
+  const matrix = sql.slice(sql.indexOf('insert into role_permissions'), sql.indexOf('create or replace function app.can'));
+  assert.ok(!matrix.includes("('Employee',"), 'Employee access is row-scoped in policies, not granted by module');
+});
+
+test('migrations', 'one live attendance record per employee per day', () => {
+  assert.match(sql, /create unique index attendance_employee_day_key on attendance \(employee_id, work_date\) where archived_at is null/);
+});
+
+test('migrations', 'the documents bucket is private', () => {
+  assert.match(sql, /insert into storage\.buckets[\s\S]*?'hr-documents'[\s\S]*?false/);
+  assert.match(sql, /set public = false/);
+});
+
+test('migrations', 'reporting views apply the caller\'s own policies', () => {
+  const views = sql.match(/create or replace view [a-z_]+ with \(security_invoker = true\)/g) || [];
+  assert.ok(views.length >= 7, `expected the reporting views to use security_invoker, found ${views.length}`);
+  assert.ok(!/create or replace view [a-z_]+ as/.test(sql), 'a view without security_invoker would bypass row level security');
+});
+
+// ---------------------------------------------------------------------------
+// Front-end invariants
+// ---------------------------------------------------------------------------
+const APP_DIR = path.join(ROOT, 'app');
+const frontendFiles = [];
+(function walk(directory) {
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    const full = path.join(directory, entry.name);
+    if (entry.isDirectory()) walk(full);
+    else frontendFiles.push(full);
+  }
+})(APP_DIR);
+
+test('frontend', 'no inline script or inline handler, so the strict CSP holds', () => {
+  for (const file of frontendFiles.filter(name => name.endsWith('.html'))) {
+    const html = fs.readFileSync(file, 'utf8');
+    assert.ok(!/<script(?![^>]*\bsrc=)/.test(html), `${path.basename(file)} contains an inline script`);
+    assert.ok(!/\son(click|load|change|submit|input)=/i.test(html), `${path.basename(file)} uses an inline handler`);
+    assert.ok(!/<style[\s>]/.test(html), `${path.basename(file)} contains an inline stylesheet`);
+  }
+});
+
+test('frontend', 'no Supabase key or client reaches the browser', () => {
+  for (const file of frontendFiles) {
+    const source = fs.readFileSync(file, 'utf8');
+    assert.ok(!/supabase\.co/.test(source), `${path.basename(file)} references a Supabase URL`);
+    assert.ok(!/service_role|SUPABASE_ANON_KEY|createClient\(/.test(source),
+      `${path.basename(file)} looks like it talks to Supabase directly`);
+    assert.ok(!/eyJ[A-Za-z0-9_-]{20,}/.test(source), `${path.basename(file)} contains something shaped like a JWT`);
+  }
+});
+
+test('frontend', 'record values are written as text, never as markup', () => {
+  for (const file of frontendFiles.filter(name => name.endsWith('.js'))) {
+    const source = fs.readFileSync(file, 'utf8');
+    const assignments = source.match(/\.innerHTML\s*=/g) || [];
+    // ui.js has one deliberate route for markup built in that file itself.
+    const allowed = path.basename(file) === 'ui.js' ? 1 : 0;
+    assert.ok(assignments.length <= allowed,
+      `${path.basename(file)} assigns innerHTML ${assignments.length} time(s)`);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Runner
+// ---------------------------------------------------------------------------
+(async function run() {
+  await startServer();
+  let currentGroup = '';
+  for (const { group, name, fn } of tests) {
+    if (group !== currentGroup) {
+      currentGroup = group;
+      console.log(`\n${group}`);
+    }
+    try {
+      await fn();
+      results.passed += 1;
+      console.log(`  ok    ${name}`);
+    } catch (error) {
+      results.failed += 1;
+      console.log(`  FAIL  ${name}`);
+      console.log(`        ${String(error.message).split('\n').join('\n        ')}`);
+    }
+  }
+  await new Promise(resolve => server.close(resolve));
+  console.log(`\n${results.passed} passed, ${results.failed} failed\n`);
+  process.exit(results.failed ? 1 : 0);
+})();

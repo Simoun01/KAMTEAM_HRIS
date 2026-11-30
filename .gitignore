@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+security/owner-recovery.txt
+*.tmp
+.supabase/
+
+# The desktop edition's records, kept on this machine for the one-time import
+# only (npm run import:legacy). They are real employee data: never push them.
+data/
+storage/
