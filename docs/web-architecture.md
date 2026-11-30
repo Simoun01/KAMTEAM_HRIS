@@ -76,8 +76,9 @@ review.
 
 | File | Holds |
 |---|---|
-| `api/index.js` | Vercel entry: exports the app below without starting a server |
-| `src/server.js` | Middleware order, route mounting, static files, the single error handler |
+| `api/[...path].js` | Vercel entry for `/api/*`: exports the app below without starting a server |
+| `api/index.js` | The same, for a bare `/api` |
+| `src/server.js` | Middleware order, route mounting, static files, the single error handler. Serves `dist/` when it exists, `app/` when it does not |
 | `src/config/env.js` | Configuration. Required values throw at startup rather than defaulting to something insecure |
 | `src/lib/supabase.js` | `authClient()` anon · `userClient(token)` per request · `adminClient()` service role |
 | `src/lib/jwt.js` | Local HS256 verification |
@@ -102,8 +103,16 @@ interface; permanent deletion needs the `delete` privilege.
 
 ## 4. Browser code
 
-No framework and no build step: ES modules served as files, which is also what
-lets the Content Security Policy forbid inline script.
+No framework. Vite builds it: three HTML entries, ES modules, and hashed
+assets in `dist/`. Nothing is inlined — `assetsInlineLimit` is 0 and a test
+checks the built pages — because the Content Security Policy has no
+`unsafe-inline`, so a stylesheet smuggled into a `<style>` tag would be
+blocked at runtime rather than at build time.
+
+In development Vite serves the pages on 5173 and proxies `/api` to Express on
+8080, which keeps the browser on one origin so the SameSite=Strict session
+cookies behave as they do in production. `app/public/` is copied verbatim, so
+`/brand/icon.png` is the same URL in both.
 
 - `app/js/api.js` — the only place `fetch` is called. Reads the CSRF cookie,
   sends credentials, and redirects to `/login` on a 401.

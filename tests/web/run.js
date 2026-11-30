@@ -416,17 +416,31 @@ test('accounts', 'the seed password exists in one place only, and is overridable
 // Serverless entry point
 // ---------------------------------------------------------------------------
 
-test('vercel', 'the function entry exports the same app, and starts no server', () => {
-  const exported = require(path.join(ROOT, 'api', 'index.js'));
-  assert.strictEqual(exported, app, 'api/index.js must export the Express app itself');
-  assert.strictEqual(typeof exported, 'function', 'Vercel calls the export as a request handler');
+test('vercel', 'both function entries export the same app, and start no server', () => {
+  for (const entry of ['index.js', '[...path].js']) {
+    const exported = require(path.join(ROOT, 'api', entry));
+    assert.strictEqual(exported, app, `api/${entry} must export the Express app itself`);
+    assert.strictEqual(typeof exported, 'function', 'Vercel calls the export as a request handler');
+  }
 });
 
-test('vercel', 'vercel.json routes every path to the function and ships the pages', () => {
+test('vercel', 'the build is what gets deployed, and the API is a function', () => {
   const config = JSON.parse(fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8'));
-  assert.deepStrictEqual(config.rewrites, [{ source: '/(.*)', destination: '/api' }]);
-  assert.strictEqual(config.functions['api/index.js'].includeFiles, 'app/**',
-    'without this the deployed function has no pages to serve');
+  assert.strictEqual(config.buildCommand, 'npm run build');
+  assert.strictEqual(config.outputDirectory, 'dist', 'Vercel must serve the Vite build');
+  assert.strictEqual(config.cleanUrls, true, '/login and /portal need the .html suffix dropped');
+  assert.ok(config.functions['api/*.js'], 'the API functions are not configured');
+  // A rewrite sending everything to the function would put every stylesheet
+  // through a function invocation; the catch-all route makes it unnecessary.
+  assert.ok(!config.rewrites, 'static files should be served by the CDN, not rewritten to /api');
+});
+
+test('vercel', 'hashed assets are cached hard and pages are not cached at all', () => {
+  const config = JSON.parse(fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8'));
+  const headerFor = source => (config.headers.find(rule => rule.source === source)?.headers || [])
+    .reduce((found, header) => (header.key === 'Cache-Control' ? header.value : found), '');
+  assert.match(headerFor('/assets/(.*)'), /immutable/);
+  assert.match(headerFor('/(index|login|portal)'), /no-store/);
 });
 
 test('vercel', 'the deployment excludes the records and the migrations', () => {
@@ -556,6 +570,23 @@ const frontendFiles = [];
     else frontendFiles.push(full);
   }
 })(APP_DIR);
+
+test('frontend', 'the Vite build keeps the pages free of inline script', () => {
+  const built = path.join(ROOT, 'dist');
+  if (!fs.existsSync(path.join(built, 'index.html'))) {
+    // Nothing built in this checkout; `npm run build` covers it.
+    return;
+  }
+  for (const page of ['index.html', 'login.html', 'portal.html']) {
+    const html = fs.readFileSync(path.join(built, page), 'utf8');
+    assert.ok(!/<script(?![^>]*\bsrc=)/.test(html),
+      `the build inlined a script into ${page}; the CSP has no 'unsafe-inline'`);
+    assert.ok(!/<style[\s>]/.test(html), `the build inlined a stylesheet into ${page}`);
+    for (const [, asset] of html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)) {
+      assert.ok(fs.existsSync(path.join(built, asset)), `${page} references a missing ${asset}`);
+    }
+  }
+});
 
 test('frontend', 'no inline script or inline handler, so the strict CSP holds', () => {
   for (const file of frontendFiles.filter(name => name.endsWith('.html'))) {

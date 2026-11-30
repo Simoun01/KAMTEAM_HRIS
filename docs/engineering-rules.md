@@ -78,10 +78,15 @@ Ask, in order:
 
 ## Browser code
 
-- No framework, no build step, no bundler. ES modules served as files.
+- No framework. Vite is the build, and it stays a build: ES modules in, hashed
+  assets out. If a change needs a plugin that inlines script or style, it is
+  the wrong change — see the next rule.
 - **No inline script, no inline event handlers, no inline styles.** The
-  Content Security Policy forbids them, and a test enforces it, because this
-  is the kind of thing that erodes one "quick fix" at a time.
+  Content Security Policy forbids them, and tests enforce it on both the
+  source and the built output, because this is the kind of thing that erodes
+  one "quick fix" at a time.
+- **Run `npm run build` before claiming a frontend change works.** The dev
+  server and the build do not fail in the same ways.
 - **Never assign `innerHTML` with record data.** Build nodes with `el()` from
   `app/js/ui.js`, which sets text through `textContent`.
 - **No Supabase client, URL or key in the browser, ever.** `app/js/api.js` is

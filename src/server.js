@@ -11,6 +11,7 @@
  * The browser never receives a Supabase key or token. It talks to this
  * server; this server talks to Supabase with the signed-in user's JWT.
  */
+const fs = require('fs');
 const path = require('path');
 const express = require('express');
 const config = require('./config/env');
@@ -20,7 +21,18 @@ const { HttpError } = require('./lib/errors');
 const { asyncRoute } = require('./lib/http');
 const { adminClient } = require('./lib/supabase');
 
-const APP_DIR = path.join(__dirname, '..', 'app');
+/**
+ * Serve the built pages when they exist, and the sources when they do not.
+ *
+ * `npm run build` writes dist/ with hashed, minified assets — that is what a
+ * deployment serves. Without a build (a fresh checkout, the test suite) the
+ * same routes serve app/ unbuilt, so nothing has to be built just to run the
+ * API. During development Vite serves the pages itself and proxies /api here,
+ * so neither of these paths is used.
+ */
+const BUILT_DIR = path.join(__dirname, '..', 'dist');
+const SOURCE_DIR = path.join(__dirname, '..', 'app');
+const APP_DIR = fs.existsSync(path.join(BUILT_DIR, 'index.html')) ? BUILT_DIR : SOURCE_DIR;
 const app = express();
 
 // Behind a TLS-terminating proxy, req.ip and req.protocol must come from the
@@ -71,9 +83,15 @@ app.all('/api/*', (req, res) => {
 
 // ------------------------------ the pages -----------------------------
 
-const page = file => (req, res) => {
+const page = file => (req, res, next) => {
+  const target = path.join(APP_DIR, file);
+  // On a host that serves the built pages from a CDN, this process holds the
+  // API and nothing else; answer honestly rather than failing on a missing file.
+  if (!fs.existsSync(target)) {
+    return res.status(404).json({ error: 'Not found' });
+  }
   res.setHeader('Cache-Control', 'no-store');
-  res.sendFile(path.join(APP_DIR, file));
+  res.sendFile(target, error => (error ? next(error) : undefined));
 };
 
 app.get('/', page('index.html'));

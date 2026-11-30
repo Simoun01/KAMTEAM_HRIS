@@ -81,7 +81,17 @@ in-process instead of calling the Auth API on every request.
 
 ```bash
 npm install
-npm start                  # http://localhost:8080
+npm run dev                # http://localhost:5173
+```
+
+`npm run dev` starts both halves: the API on 8080, and Vite on 5173 serving
+the pages with hot reloading and proxying `/api` straight through. One origin,
+so the SameSite=Strict session cookies behave exactly as they do in
+production. For a production-shaped run instead:
+
+```bash
+npm run build              # writes dist/
+npm start                  # http://localhost:8080, serving dist/
 ```
 
 ### Accounts
@@ -143,8 +153,11 @@ to put them in the private bucket.
 
 | Command | Does |
 |---|---|
-| `npm start` | Runs the web server. |
-| `npm run dev` | Same, restarting on change. |
+| `npm run dev` | API on 8080 + Vite on 5173 with hot reloading. The one to use. |
+| `npm run build` | Builds the pages into `dist/` with Vite. |
+| `npm start` | Runs the API, serving `dist/` if built and `app/` if not. |
+| `npm run dev:api` | The API alone, restarting on change. |
+| `npm run preview` | Serves the built `dist/` on 4173, proxying `/api`. |
 | `npm run seed:accounts` | Creates or repairs the two named accounts above. |
 | `npm run bootstrap` | Creates or repairs a single HR Administrator from `.env`. |
 | `npm run import:legacy` | Imports the desktop edition's JSON store. |
@@ -212,7 +225,10 @@ Written up in full in [`docs/security.md`](docs/security.md). In short:
 ## Layout
 
 ```
-app/                      browser code — no credentials, ES modules, strict CSP
+app/                      browser source — no credentials, ES modules, strict CSP
+  public/brand/           copied to the build verbatim, so /brand/* stays stable
+dist/                     the Vite build; what a deployment serves (not committed)
+vite.config.mjs           three pages, dev proxy to the API
   index.html              HR application shell
   login.html  portal.html sign-in, employee self-service
   js/screens/             one file per group of modules
@@ -250,8 +266,13 @@ Two directories are kept only until the one-time import has been run:
 ## Deploying to Vercel through GitHub
 
 The app runs on Vercel as a single serverless function: `api/index.js` exports
-the same Express app that `npm start` runs locally, and `vercel.json` routes
-every path to it, so there is no second routing table to keep in step.
+the same Express app that `npm start` runs locally, reached through the
+catch-all route `api/[...path].js` — Vercel passes it the original URL, so
+Express matches `/api/employees` without a rewrite in between.
+
+The pages are not served by that function. Vercel runs `npm run build` and
+serves `dist/` from its CDN, so a stylesheet never costs a function
+invocation, and the hashed asset names let them be cached for a year.
 
 ### 1. Push to GitHub
 
@@ -269,9 +290,10 @@ edition's records — off the host entirely.
 
 ### 2. Import the repository
 
-In Vercel: **Add New → Project → Import** the repository. Leave the framework
-as **Other**, and leave the build and output settings alone — `vercel.json`
-has them. Node.js Version: **22.x** (Project Settings → Node.js Version).
+In Vercel: **Add New → Project → Import** the repository. Set Framework Preset
+to **Vite** (or leave it on Other — `vercel.json` already declares the build
+command and the output directory, so either works). Leave the build and output
+fields alone. Node.js Version: **22.x** (Project Settings → Node.js Version).
 
 ### 3. Set the environment variables
 

@@ -6,9 +6,12 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "dev": "node --watch src/server.js",
-    "bootstrap": "node scripts/bootstrap-admin.js",
+    "build": "vite build",
+    "dev": "node scripts/dev.js",
+    "dev:api": "node --watch src/server.js",
+    "preview": "vite preview",
     "seed:accounts": "node scripts/seed-accounts.js",
+    "bootstrap": "node scripts/bootstrap-admin.js",
     "import:legacy": "node scripts/import-legacy-data.js",
     "db:push": "supabase db push",
     "db:reset": "supabase db reset",
@@ -28,5 +31,8 @@
   },
   "license": "MIT",
   "productName": "KAM TEAM HRIS",
-  "author": "KAM Team"
+  "author": "KAM Team",
+  "devDependencies": {
+    "vite": "^8.4.0"
+  }
 }

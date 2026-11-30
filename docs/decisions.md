@@ -54,6 +54,32 @@ anyone who can read it: `SEED_PASSWORD` overrides it, and `--force-change`
 requires a compliant password at first sign-in. It is not repeated in the
 documentation, to keep the number of copies down.
 
+## 2026-12-01 — Build the pages with Vite, and serve them from the CDN
+
+**Reason:** The browser code was ES modules served as files, which needed no
+tooling but shipped every module unbundled and uncached. Vite gives hashed,
+minified assets that can be cached for a year, a dev server with hot reloading,
+and — on Vercel — static files served from the CDN instead of through the
+serverless function, so a stylesheet no longer costs an invocation.
+
+The Content Security Policy is the constraint that shaped the configuration:
+`assetsInlineLimit` is 0 and no plugin may inline script or style, because the
+policy has no `unsafe-inline` and an inlined asset would be blocked at runtime
+rather than caught at build time. A test reads the built pages and fails if
+anything was inlined.
+
+**Alternatives considered:** Keeping the no-build setup. It was simpler to
+reason about, and the trade is real — there is now a build that can fail, and a
+`dist/` that can be stale. The caching and the dev server were judged worth it.
+
+**Impact:** `npm run dev` is now the way to work: Vite on 5173 proxying `/api`
+to Express on 8080, one origin so the SameSite=Strict cookies behave as they do
+in production. `npm start` serves `dist/` when it exists and `app/` when it does
+not, so the API still runs in a fresh checkout without building first. On
+Vercel the API moved to the catch-all route `api/[...path].js`, which receives
+the original URL, so the rewrite that used to send every path to the function
+is gone.
+
 ## 2026-12-01 — Host on Vercel as one serverless function, not a container
 
 **Reason:** Deployment is a GitHub import with no infrastructure to run, which
