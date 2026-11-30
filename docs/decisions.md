@@ -19,9 +19,17 @@ Two administrators is deliberate and worth noting: either can disable the
 other, and `src/routes/accounts.js` refuses to demote the last active one, so
 the pair cannot lock the organisation out of its own system.
 
-They are seeded by `scripts/seed-accounts.js` rather than `seed.sql`, because
-Supabase Auth holds the passwords: a login written by SQL would have no usable
-password.
+`seed.sql` creates them, so applying the migrations and running the seed gives
+something you can sign in to in one execution. It writes to `auth.users` and
+`auth.identities` directly, hashing with pgcrypto's `crypt()` — the same bcrypt
+hash Supabase Auth produces — and includes the identity row, without which the
+email provider has nothing to match on and a correct password still fails.
+
+`scripts/seed-accounts.js` does the same work through the Auth Admin API and
+stays as the fallback: it does not depend on GoTrue's internal table shape, so
+it survives a Supabase upgrade that the SQL would not. A test keeps the two
+lists of accounts identical, because running one after the other with different
+lists would leave an account nobody meant to create.
 
 **Impact:** Changing a level later is a role change on the Accounts screen, not
 a migration. Giving the `HRIS` label privileges of its own would mean a new

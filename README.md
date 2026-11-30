@@ -81,37 +81,39 @@ in-process instead of calling the Auth API on every request.
 
 ```bash
 npm install
-npm run seed:accounts      # creates the two working accounts
 npm start                  # http://localhost:8080
 ```
 
-`npm run seed:accounts` provisions three accounts — two administrators and one
-HR manager:
+### Accounts
+
+`supabase/seed.sql` creates them, so applying the migrations and running the
+seed is all it takes — in the dashboard's SQL editor, or `supabase db reset`
+locally. Three accounts: two administrators and one HR manager.
 
 | Sign in with | Name | Usertype | Role the database enforces |
 |---|---|---|---|
-| `siedel.cabrales@kamteam.ph` | Siedel Cabrales | systemadmin | HR Administrator |
+| `siedel@kamteam.ph` | Siedel Cabrales | systemadmin | HR Administrator |
 | `michael@kamteam.ph` | Michael | systemadmin | HR Administrator |
 | `darlene.buates@kamteam.ph` | Darlene Buates | HRIS | HR Manager |
 
-The starting password is the default in `scripts/seed-accounts.js`. Re-running
-is safe: an existing account has its password, name and role corrected rather
-than duplicated, and its open sessions are ended.
+All three share one starting password, set at the top of the accounts block in
+`seed.sql`. Re-running the seed is safe: an existing account has its password,
+name and role corrected rather than duplicated, and its open sessions are
+ended.
 
 **Change that password before this holds real records.** It is in the
 repository, so anyone who can read the repository knows it, and it does not
-meet this system's own policy (no symbol) — the accounts work, but neither
-holder can set that same password again from the Change password dialog, which
-enforces the policy. Either way out is one command:
+meet this system's own policy (no symbol) — the accounts work, but nobody can
+set that same password again from the Change password dialog, which enforces
+the policy. Edit `seed_password` in `seed.sql` before running it, or afterwards
+set each password from the Accounts screen.
 
-```bash
-SEED_PASSWORD='<a strong one>' npm run seed:accounts
-npm run seed:accounts -- --force-change   # or make each choose at first sign-in
-```
+Two other ways in, for when the SQL route is not what you want:
 
-`npm run bootstrap` is the other way in: it creates a single HR Administrator
-from `BOOTSTRAP_ADMIN_EMAIL`, generating a strong password and printing it
-once. Use it when you want an administrator that is not one of the two above.
+| Command | Does |
+|---|---|
+| `npm run seed:accounts` | The same three accounts, through the Auth Admin API instead of SQL. Takes `SEED_PASSWORD='…'` and `-- --force-change`. Prefer it if the SQL block ever fails after a Supabase upgrade — it does not depend on how Auth stores its rows. |
+| `npm run bootstrap` | One HR Administrator from `BOOTSTRAP_ADMIN_EMAIL`, with a strong password generated and printed once. |
 
 ### 4. Bring the old data across (optional)
 

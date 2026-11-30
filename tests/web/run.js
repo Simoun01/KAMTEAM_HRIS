@@ -353,11 +353,40 @@ test('accounts', 'the seeded accounts carry roles the permission matrix knows', 
   }
 });
 
-test('accounts', 'seed.sql documents the same accounts the script provisions', () => {
-  const seedSql = fs.readFileSync(path.join(ROOT, 'supabase', 'seed.sql'), 'utf8');
+const seedSql = fs.readFileSync(path.join(ROOT, 'supabase', 'seed.sql'), 'utf8');
+
+test('accounts', 'seed.sql creates the same accounts the script provisions', () => {
   for (const { email, role } of seededRoles) {
-    assert.ok(seedSql.includes(email), `seed.sql does not mention ${email}`);
+    assert.ok(seedSql.includes(email), `seed.sql does not create ${email}`);
     assert.ok(seedSql.includes(role), `seed.sql does not mention the ${role} role`);
+  }
+  // Both entry points must agree on how many accounts exist, or running one
+  // after the other leaves an account nobody meant to create.
+  const inSql = [...seedSql.matchAll(/\('([a-z.]+@kamteam\.ph)'/g)].map(([, email]) => email);
+  assert.deepStrictEqual([...new Set(inSql)].sort(), seededRoles.map(a => a.email).sort());
+});
+
+test('accounts', 'the SQL seed writes a usable sign-in, not just a profile row', () => {
+  assert.match(seedSql, /insert into auth\.users/, 'no auth user is created');
+  assert.match(seedSql, /crypt\(seed_password, gen_salt\('bf'\)\)/,
+    'the password must be bcrypt-hashed the way Supabase Auth hashes it');
+  assert.match(seedSql, /insert into auth\.identities/,
+    'without an identity row the email provider has nothing to match and sign-in fails');
+  assert.match(seedSql, /insert into public\.profiles/, 'no HRIS profile is created');
+});
+
+test('accounts', 'the SQL seed is safe to run twice', () => {
+  assert.match(seedSql, /select id into existing_id from auth\.users/,
+    'it must look for an existing account before creating one');
+  assert.match(seedSql, /on conflict \(id\) do update set/, 'the profile upsert is missing');
+  // Blank out quoted values first: seed text contains semicolons of its own,
+  // and splitting on those would cut a statement short.
+  const withoutLiterals = seedSql.replace(/'(?:[^']|'')*'/g, "''");
+  for (const statement of withoutLiterals.split(';')) {
+    const [, table] = statement.match(/insert into (?!auth\.)([a-z_.]+)/) || [];
+    if (!table) continue;
+    assert.match(statement, /on conflict|select /,
+      `insert into ${table} has no conflict handling`);
   }
 });
 
@@ -367,12 +396,15 @@ test('accounts', 'the seed password exists in one place only, and is overridable
   const [, seedPassword] = seedScript.match(/process\.env\.SEED_PASSWORD \|\| '([^']+)'/) || [];
   assert.ok(seedPassword, 'the seed script should fall back to a default password');
 
+  // seed.sql is the other seeding entry point and necessarily carries it too.
+  // Everywhere else must not.
   const elsewhere = [
     ...fs.readdirSync(path.join(ROOT, 'src', 'routes')).map(name => path.join(ROOT, 'src', 'routes', name)),
     path.join(ROOT, 'src', 'middleware', 'auth.js'),
     path.join(ROOT, 'src', 'lib', 'schemas.js'),
+    path.join(ROOT, 'src', 'config', 'env.js'),
     path.join(ROOT, 'README.md'),
-    path.join(ROOT, 'supabase', 'seed.sql')
+    path.join(ROOT, 'docs', 'security.md')
   ];
   for (const file of elsewhere) {
     assert.ok(!fs.readFileSync(file, 'utf8').includes(seedPassword),

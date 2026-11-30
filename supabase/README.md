@@ -45,14 +45,25 @@ supabase db reset     # applies every migration, then seed.sql
 2. **Authentication → Providers → Email → Allow new users to sign up** → off.
    HR provisions accounts; nobody signs themselves up.
 
-## Creating the first account
+## Accounts
 
-Passwords belong to Supabase Auth, so no SQL file can create a usable login.
-From the project root:
+`seed.sql` creates them along with the demo records, so one execution gives you
+something you can sign in to. It writes to `auth.users` and `auth.identities`
+directly, hashing the password with pgcrypto's `crypt()` exactly as Supabase
+Auth does, then writes the matching `profiles` row that carries the HRIS role.
+
+Change `seed_password` at the top of that block before it holds real records.
+
+Two alternatives from the project root, for when SQL is not the right tool:
 
 ```bash
-npm run bootstrap
+npm run seed:accounts    # the same three accounts, via the Auth Admin API
+npm run bootstrap        # one administrator, strong password printed once
 ```
+
+Prefer `npm run seed:accounts` if the SQL block ever fails after a Supabase
+upgrade: the Admin API does not depend on how Auth stores its rows, while the
+SQL does.
 
 ## Conventions
 

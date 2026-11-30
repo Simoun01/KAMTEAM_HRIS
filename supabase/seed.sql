@@ -1,15 +1,14 @@
 -- =====================================================================
--- Seed records. Safe to re-run: every insert is keyed and idempotent.
+-- Seed: accounts and records. Safe to re-run — every statement is keyed,
+-- and an account that already exists is corrected rather than duplicated.
 --
--- Accounts are NOT seeded here, and cannot be: Supabase Auth holds the
--- passwords (bcrypt), so a login created by SQL would have no usable
--- password. Seed the people with:
+-- Run it whole, either way:
+--   supabase db reset                 (applies the migrations, then this)
+--   Supabase dashboard -> SQL editor  (paste and run)
 --
---     npm run seed:accounts
+-- It creates three sign-ins:
 --
--- which provisions, as set out in scripts/seed-accounts.js:
---
---   siedel.cabrales@kamteam.ph   Siedel Cabrales
+--   siedel@kamteam.ph            Siedel Cabrales
 --                                systemadmin -> HR Administrator
 --   michael@kamteam.ph           Michael
 --                                systemadmin -> HR Administrator
@@ -17,9 +16,116 @@
 --                                HRIS        -> HR Manager
 --
 -- The role on the right is what role_permissions and every policy in
--- migration 0002 actually enforce; the label on the left is the job title
--- it was asked for under.
+-- migration 0002 enforce; the label on the left is the job title it was
+-- asked for under, kept in the account's app_metadata.
+--
+-- CHANGE THE PASSWORD BELOW before this holds real records. It is in the
+-- repository, so anyone who can read the repository knows it.
 -- =====================================================================
+
+-- crypt() and gen_salt() come from pgcrypto, which Supabase installs into
+-- the extensions schema; a local stack may have it in public.
+set search_path = public, extensions, pg_catalog;
+
+-- ------------------------------ accounts ------------------------------
+-- Supabase Auth owns auth.users, and this writes to it directly so the
+-- whole seed is one thing you can execute. `npm run seed:accounts` does
+-- the same job through the Auth Admin API, which does not depend on
+-- GoTrue's internal table shape — prefer it if this block ever fails
+-- after a Supabase upgrade.
+
+do $$
+declare
+  -- The starting password for all three accounts.
+  seed_password constant text := 'Numbers2020';
+  account       record;
+  existing_id   uuid;
+  user_id       uuid;
+begin
+  for account in
+    select * from (values
+      ('siedel@kamteam.ph',          'Siedel Cabrales', 'systemadmin', 'HR Administrator'),
+      ('michael@kamteam.ph',         'Michael',         'systemadmin', 'HR Administrator'),
+      ('darlene.buates@kamteam.ph',  'Darlene Buates',  'HRIS',        'HR Manager')
+    ) as t(email, full_name, usertype, role)
+  loop
+    select id into existing_id from auth.users u where u.email = account.email;
+
+    if existing_id is null then
+      user_id := gen_random_uuid();
+
+      insert into auth.users (
+        instance_id, id, aud, role, email, encrypted_password,
+        email_confirmed_at, created_at, updated_at,
+        raw_app_meta_data, raw_user_meta_data,
+        confirmation_token, recovery_token, email_change_token_new, email_change
+      ) values (
+        '00000000-0000-0000-0000-000000000000', user_id, 'authenticated', 'authenticated',
+        account.email, crypt(seed_password, gen_salt('bf')),
+        now(), now(), now(),
+        jsonb_build_object(
+          'provider', 'email',
+          'providers', jsonb_build_array('email'),
+          'hris_role', account.role,
+          'account_status', 'Active',
+          'usertype', account.usertype
+        ),
+        jsonb_build_object('full_name', account.full_name),
+        '', '', '', ''
+      );
+
+      -- Without an identity row the email provider has nothing to match on
+      -- and the sign-in fails even though the password is correct.
+      insert into auth.identities (
+        id, user_id, provider_id, identity_data, provider,
+        last_sign_in_at, created_at, updated_at
+      ) values (
+        gen_random_uuid(), user_id, user_id::text,
+        jsonb_build_object(
+          'sub', user_id::text,
+          'email', account.email,
+          'email_verified', true,
+          'phone_verified', false
+        ),
+        'email', now(), now(), now()
+      );
+    else
+      user_id := existing_id;
+      update auth.users u set
+        encrypted_password = crypt(seed_password, gen_salt('bf')),
+        email_confirmed_at = coalesce(u.email_confirmed_at, now()),
+        raw_app_meta_data = coalesce(u.raw_app_meta_data, '{}'::jsonb) || jsonb_build_object(
+          'hris_role', account.role,
+          'account_status', 'Active',
+          'usertype', account.usertype
+        ),
+        raw_user_meta_data = coalesce(u.raw_user_meta_data, '{}'::jsonb)
+          || jsonb_build_object('full_name', account.full_name),
+        updated_at = now()
+      where u.id = user_id;
+
+      -- The password changed, so sessions opened with the old one must go.
+      delete from auth.refresh_tokens where user_id = existing_id::text;
+      update public.user_sessions set revoked_at = now()
+       where user_sessions.user_id = existing_id and revoked_at is null;
+    end if;
+
+    insert into public.profiles (id, email, full_name, role, status, must_change_password, password_changed_at)
+    values (user_id, account.email, account.full_name, account.role::app_role, 'Active', false, now())
+    on conflict (id) do update set
+      email = excluded.email,
+      full_name = excluded.full_name,
+      role = excluded.role,
+      status = 'Active';
+  end loop;
+end $$;
+
+insert into security_events (type, severity, actor_email, detail)
+select 'accounts_seeded', 'medium', 'system',
+       jsonb_build_object('accounts', count(*), 'source', 'supabase/seed.sql')
+  from profiles where role in ('HR Administrator', 'HR Manager');
+
+-- ------------------------------ records -------------------------------
 
 insert into employees (id, employee_no, first_name, last_name, email, phone, department, position,
                        status, employee_category, hire_date, employment_type, salary_grade,
@@ -104,3 +210,14 @@ insert into portal_requests (id, employee_id, type, details, status)
 values
  ('bbbbbbbb-bbbb-4bbb-8bbb-000000000001','11111111-1111-4111-8111-000000000001','Attendance Correction','Clocked out late on the previous shift; please correct to 17:05.','Pending')
 on conflict (id) do nothing;
+
+-- ------------------------------ summary -------------------------------
+
+do $$
+declare account_count int; employee_count int;
+begin
+  select count(*) into account_count from public.profiles;
+  select count(*) into employee_count from public.employees where archived_at is null;
+  raise notice 'Seed complete: % account(s), % employee record(s). Sign in at /login.',
+    account_count, employee_count;
+end $$;
