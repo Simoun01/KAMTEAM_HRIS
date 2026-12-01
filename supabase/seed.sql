@@ -15,7 +15,7 @@
 --                    systemadmin -> HR Administrator
 --   michael          michael@kamteam.ph           Michael
 --                    systemadmin -> HR Administrator
---   darlene          darlene.buates@kamteam.ph    Darlene Buates
+--   faith            faith@kamteam.ph             Faith
 --                    HRIS        -> HR Manager
 --
 -- The role on the right is what role_permissions and every policy in
@@ -29,6 +29,13 @@
 -- crypt() and gen_salt() come from pgcrypto, which Supabase installs into
 -- the extensions schema; a local stack may have it in public.
 set search_path = public, extensions, pg_catalog;
+
+-- This account was seeded as Darlene Buates before it was renamed to
+-- Faith. Her sign-in was keyed on the old address, so it is retired here
+-- rather than left behind as a second account nobody uses. The profile
+-- goes with it: profiles.id cascades from auth.users. Harmless to run on
+-- a database that never had it.
+delete from auth.users where email = 'darlene.buates@kamteam.ph';
 
 -- ------------------------------ accounts ------------------------------
 -- Supabase Auth owns auth.users, and this writes to it directly so the
@@ -49,7 +56,7 @@ begin
     select * from (values
       ('siedel',  'siedel@kamteam.ph',          'Siedel Cabrales', 'systemadmin', 'HR Administrator'),
       ('michael', 'michael@kamteam.ph',         'Michael',         'systemadmin', 'HR Administrator'),
-      ('darlene', 'darlene.buates@kamteam.ph',  'Darlene Buates',  'HRIS',        'HR Manager')
+      ('faith',   'faith@kamteam.ph',           'Faith',           'HRIS',        'HR Manager')
     ) as t(username, email, full_name, usertype, role)
   loop
     select id into existing_id from auth.users u where u.email = account.email;

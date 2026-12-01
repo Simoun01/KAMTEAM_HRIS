@@ -11,7 +11,8 @@ Neither is a role the database knows, and adding two enum values meaning the
 same as roles already in `role_permissions` would give two names for one set of
 privileges. `systemadmin` is therefore `HR Administrator` — Siedel Cabrales and
 Michael, two people, both with full control — and `HRIS` is `HR Manager` —
-Darlene Buates: day-to-day HR work, payroll readable but not writable, no
+Faith (seeded as Darlene Buates at the time): day-to-day HR work, payroll
+readable but not writable, no
 account administration. The original job title is kept in the account's
 `app_metadata.usertype`, so the wording is not lost.
 

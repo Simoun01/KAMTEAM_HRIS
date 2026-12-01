@@ -45,9 +45,9 @@ const ACCOUNTS = [
     role: 'HR Administrator'
   },
   {
-    username: 'darlene',
-    email: 'darlene.buates@kamteam.ph',
-    full_name: 'Darlene Buates',
+    username: 'faith',
+    email: 'faith@kamteam.ph',
+    full_name: 'Faith',
     usertype: 'HRIS',
     role: 'HR Manager'
   }

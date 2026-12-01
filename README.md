@@ -104,7 +104,7 @@ locally. Three accounts: two administrators and one HR manager.
 |---|---|---|---|---|
 | `siedel` | siedel@kamteam.ph | Siedel Cabrales | systemadmin | HR Administrator |
 | `michael` | michael@kamteam.ph | Michael | systemadmin | HR Administrator |
-| `darlene` | darlene.buates@kamteam.ph | Darlene Buates | HRIS | HR Manager |
+| `faith` | faith@kamteam.ph | Faith | HRIS | HR Manager |
 
 Sign-in asks for the **username**, not the email address. The address stays on
 the profile — it is how HR reaches the person, and Supabase Auth still holds

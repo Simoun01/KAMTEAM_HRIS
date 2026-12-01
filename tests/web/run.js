@@ -389,7 +389,10 @@ test('accounts', 'seed.sql creates the same accounts the script provisions', () 
   }
   // Both entry points must agree on how many accounts exist, or running one
   // after the other leaves an account nobody meant to create.
-  const inSql = [...seedSql.matchAll(/'([a-z.]+@kamteam\.ph)'/g)].map(([, email]) => email);
+  // Only the addresses in the seeded tuples: an address mentioned elsewhere,
+  // such as a retired account being cleaned up, is not one it creates.
+  const inSql = [...seedSql.matchAll(/\('[a-z0-9._-]+',\s*'([a-z.]+@kamteam\.ph)'/g)]
+    .map(([, email]) => email);
   assert.deepStrictEqual([...new Set(inSql)].sort(), seededRoles.map(a => a.email).sort());
 });
 
