@@ -78,7 +78,8 @@ in production. `npm start` serves `dist/` when it exists and `app/` when it does
 not, so the API still runs in a fresh checkout without building first. On
 Vercel the API moved to the catch-all route `api/[...path].js`, which receives
 the original URL, so the rewrite that used to send every path to the function
-is gone.
+is gone. (Superseded below on 2026-12-01: that catch-all only ever matched one
+path segment.)
 
 ## 2026-12-01 — Host on Vercel as one serverless function, not a container
 
@@ -189,3 +190,23 @@ too.
 **Impact:** Adding a module means adding its rows. The Employee role is
 deliberately absent from the table: each row an employee may see is granted by
 a single policy instead.
+
+## 2026-12-01 — One API function and one rewrite, not a catch-all file
+
+**Reason:** `/api/auth/login` answered with Vercel's own 404 page, "The page
+could not be found", while the deployed pages loaded normally. Outside
+Next.js, Vercel's file-system routing treats `api/[...path].js` as a single
+path segment, so a one-segment path such as `/api/health` reached the function
+and a nested one such as `/api/auth/login` never did — it fell through to the
+platform 404 before any of this code ran. Nothing in the application could
+have fixed it: sign-in was never reaching the server at all.
+
+**Decision:** Delete the catch-all file. `api/index.js` is the only entry, and
+`vercel.json` rewrites `/api/:path*` to `/api?__vpath=:path*`. The entry puts
+the path back from `__vpath` before handing the request to Express, which has
+to match the real path. Rebuilding the path is idempotent, so a host that
+preserves the URL itself is unaffected.
+
+**Impact:** The rewrite is scoped to `/api`, so the pages and their assets are
+still served from the CDN and never cost a function invocation. Routing no
+longer depends on how a platform reads a bracketed filename.

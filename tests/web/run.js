@@ -438,12 +438,23 @@ test('accounts', 'the seed password exists in one place only, and is overridable
 // Serverless entry point
 // ---------------------------------------------------------------------------
 
-test('vercel', 'both function entries export the same app, and start no server', () => {
-  for (const entry of ['index.js', '[...path].js']) {
-    const exported = require(path.join(ROOT, 'api', entry));
-    assert.strictEqual(exported, app, `api/${entry} must export the Express app itself`);
-    assert.strictEqual(typeof exported, 'function', 'Vercel calls the export as a request handler');
-  }
+test('vercel', 'the function entry handles the request and starts no server', () => {
+  const entry = require(path.join(ROOT, 'api', 'index.js'));
+  assert.strictEqual(typeof entry, 'function', 'Vercel calls the export as a request handler');
+  assert.strictEqual(entry.app, app, 'it must serve the same Express app the tests exercise');
+});
+
+test('vercel', 'the rewrite marker is unwound back into the path Express routes on', () => {
+  const { restorePath } = require(path.join(ROOT, 'api', 'index.js'));
+  // What the rewrite produces for POST /api/auth/login.
+  assert.strictEqual(restorePath('/api?__vpath=auth/login'), '/api/auth/login');
+  // Query strings survive, and the marker never reaches the route.
+  assert.strictEqual(restorePath('/api?__vpath=employees&limit=10'), '/api/employees?limit=10');
+  // Idempotent: a platform that kept the real path is left alone either way.
+  assert.strictEqual(restorePath('/api/auth/login'), '/api/auth/login');
+  assert.strictEqual(restorePath('/api/employees?__vpath=employees&limit=10'), '/api/employees?limit=10');
+  // The bare /api root still resolves to a path Express can answer.
+  assert.strictEqual(restorePath('/api?__vpath='), '/api');
 });
 
 test('vercel', 'the build is what gets deployed, and the API is a function', () => {
@@ -451,10 +462,18 @@ test('vercel', 'the build is what gets deployed, and the API is a function', () 
   assert.strictEqual(config.buildCommand, 'npm run build');
   assert.strictEqual(config.outputDirectory, 'dist', 'Vercel must serve the Vite build');
   assert.strictEqual(config.cleanUrls, true, '/login and /portal need the .html suffix dropped');
-  assert.ok(config.functions['api/*.js'], 'the API functions are not configured');
-  // A rewrite sending everything to the function would put every stylesheet
-  // through a function invocation; the catch-all route makes it unnecessary.
-  assert.ok(!config.rewrites, 'static files should be served by the CDN, not rewritten to /api');
+  assert.ok(config.functions['api/index.js'], 'the API function is not configured');
+
+  // Outside Next.js, Vercel's file-system routing treats a catch-all API file
+  // as one path segment, so /api/auth/login fell through to Vercel's own 404.
+  // One rewrite, scoped to /api, sends every depth to the function instead.
+  const [rewrite, ...extra] = config.rewrites || [];
+  assert.ok(rewrite, 'nothing routes a nested /api path to the function');
+  assert.strictEqual(rewrite.source, '/api/:path*');
+  assert.match(rewrite.destination, /^\/api\?__vpath=:path\*$/,
+    'the original path must be carried through, or Express cannot route it');
+  // Anything broader would put every stylesheet through a function invocation.
+  assert.strictEqual(extra.length, 0, 'static files should be served by the CDN, not rewritten');
 });
 
 test('vercel', 'hashed assets are cached hard and pages are not cached at all', () => {

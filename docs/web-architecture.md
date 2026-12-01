@@ -76,8 +76,7 @@ review.
 
 | File | Holds |
 |---|---|
-| `api/[...path].js` | Vercel entry for `/api/*`: exports the app below without starting a server |
-| `api/index.js` | The same, for a bare `/api` |
+| `api/index.js` | The only Vercel entry. Every `/api/...` path is rewritten to it; it restores the original path and hands the request to the app below, without starting a server |
 | `src/server.js` | Middleware order, route mounting, static files, the single error handler. Serves `dist/` when it exists, `app/` when it does not |
 | `src/config/env.js` | Configuration. Required values throw at startup rather than defaulting to something insecure |
 | `src/lib/supabase.js` | `authClient()` anon · `userClient(token)` per request · `adminClient()` service role |

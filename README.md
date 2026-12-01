@@ -270,10 +270,15 @@ Two directories are kept only until the one-time import has been run:
 
 ## Deploying to Vercel through GitHub
 
-The app runs on Vercel as a single serverless function: `api/index.js` exports
-the same Express app that `npm start` runs locally, reached through the
-catch-all route `api/[...path].js` — Vercel passes it the original URL, so
-Express matches `/api/employees` without a rewrite in between.
+The app runs on Vercel as a single serverless function: `api/index.js` hands
+the request to the same Express app that `npm start` runs locally. One rewrite
+in `vercel.json` sends every `/api/...` path to it, carrying the original path
+in a `__vpath` marker that the entry unwinds before Express routes on it.
+
+A catch-all file (`api/[...path].js`) was tried first and does not work here:
+outside Next.js, Vercel's file-system routing treats it as a single path
+segment, so `/api/health` reached it but `/api/auth/login` fell through to
+Vercel's own 404 page.
 
 The pages are not served by that function. Vercel runs `npm run build` and
 serves `dist/` from its CDN, so a stylesheet never costs a function
