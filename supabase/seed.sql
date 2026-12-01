@@ -11,8 +11,10 @@
 -- and it is what Supabase Auth holds the password against, but the form
 -- asks for the username.
 --
---   siedel           siedel@kamteam.ph            Siedel Cabrales
+--   siedel1          siedel.cabrales@proton.me    Siedel Cabrales
 --                    systemadmin -> HR Administrator
+--   siedel           siedeljeremy.cabrales@gmail.com
+--                    Siedel Cabrales -> Employee
 --   michael          michael@kamteam.ph           Michael
 --                    systemadmin -> HR Administrator
 --   faith            faith@kamteam.ph             Faith
@@ -30,12 +32,14 @@
 -- the extensions schema; a local stack may have it in public.
 set search_path = public, extensions, pg_catalog;
 
+-- These sign-ins replace earlier seed addresses for the same people.
 -- This account was seeded as Darlene Buates before it was renamed to
 -- Faith. Her sign-in was keyed on the old address, so it is retired here
 -- rather than left behind as a second account nobody uses. The profile
 -- goes with it: profiles.id cascades from auth.users. Harmless to run on
 -- a database that never had it.
 delete from auth.users where email = 'darlene.buates@kamteam.ph';
+delete from auth.users where email = 'siedel@kamteam.ph';
 
 -- ------------------------------ accounts ------------------------------
 -- Supabase Auth owns auth.users, and this writes to it directly so the
@@ -47,17 +51,18 @@ delete from auth.users where email = 'darlene.buates@kamteam.ph';
 do $$
 declare
   -- The starting password for all three accounts.
-  seed_password constant text := 'Numbers2020';
+  seed_password constant text := '6299845Ros!';
   account       record;
   existing_id   uuid;
   user_id       uuid;
 begin
   for account in
     select * from (values
-      ('siedel',  'siedel@kamteam.ph',          'Siedel Cabrales', 'systemadmin', 'HR Administrator'),
-      ('michael', 'michael@kamteam.ph',         'Michael',         'systemadmin', 'HR Administrator'),
-      ('faith',   'faith@kamteam.ph',           'Faith',           'HRIS',        'HR Administrator')
-    ) as t(username, email, full_name, usertype, role)
+      ('siedel1', 'siedel.cabrales@proton.me',          'Siedel Cabrales', 'systemadmin', 'HR Administrator', null),
+      ('siedel',  'siedeljeremy.cabrales@gmail.com',   'Siedel Cabrales', 'Employee',     'Employee',        'siedel.cabrales@kamteam.ph'),
+      ('michael', 'michael@kamteam.ph',                  'Michael',         'systemadmin', 'HR Administrator', null),
+      ('faith',   'faith@kamteam.ph',                    'Faith',           'HRIS',        'HR Administrator', null)
+    ) as t(username, email, full_name, usertype, role, employee_email)
   loop
     select id into existing_id from auth.users u where u.email = account.email;
 
@@ -127,13 +132,24 @@ begin
     update public.profiles p set username = left('old.' || p.id::text, 40)
      where p.username = account.username and p.id <> user_id;
 
-    insert into public.profiles (id, username, email, full_name, role, status, must_change_password, password_changed_at)
-    values (user_id, account.username, account.email, account.full_name, account.role::app_role, 'Active', false, now())
+    insert into public.profiles (id, username, email, full_name, role, employee_id, status, must_change_password, password_changed_at)
+    values (
+      user_id,
+      account.username,
+      account.email,
+      account.full_name,
+      case when account.employee_email is null then account.role::app_role else 'Viewer'::app_role end,
+      null,
+      'Active',
+      false,
+      now()
+    )
     on conflict (id) do update set
       username = excluded.username,
       email = excluded.email,
       full_name = excluded.full_name,
       role = excluded.role,
+      employee_id = excluded.employee_id,
       status = 'Active';
   end loop;
 end $$;
@@ -153,8 +169,29 @@ values
  ('11111111-1111-4111-8111-000000000002','EMP-1002','Joanna','Cruz','joanna.cruz@example.com','0917-555-0102','Human Resources','HR Generalist','Active','Regular','2023-08-01','Full Time','SG-11',38000,15,'Luis Cruz 0917-555-0191','Pasig City',''),
  ('11111111-1111-4111-8111-000000000003','EMP-1003','Derek','Lim','derek.lim@example.com','0917-555-0103','IT','Support Engineer','Active','Team Leader','2022-05-16','Full Time','SG-14',55000,18,'Mia Lim 0917-555-0192','Makati City','Team leader, fixed monthly rate.'),
  ('11111111-1111-4111-8111-000000000004','EMP-1004','Sheila','Mendoza','sheila.mendoza@example.com','0917-555-0104','Sales','Sales Associate','Probationary','B-Trainee','2026-10-05','Probationary','SG-08',0,5,'Rico Mendoza 0917-555-0193','Taguig City','Under training allowance.'),
- ('11111111-1111-4111-8111-000000000005','EMP-1005','Paulo','Santiago','paulo.santiago@example.com','0917-555-0105','Customer Support','Support Associate','Active','P-Trainee','2026-09-14','Contractual','SG-09',0,5,'Rina Santiago 0917-555-0194','Mandaluyong City','')
+ ('11111111-1111-4111-8111-000000000005','EMP-1005','Paulo','Santiago','paulo.santiago@example.com','0917-555-0105','Customer Support','Support Associate','Active','P-Trainee','2026-09-14','Contractual','SG-09',0,5,'Rina Santiago 0917-555-0194','Mandaluyong City',''),
+ ('11111111-1111-4111-8111-000000000006','EMP-1006','James','Lagatic','james.lagatic@kamteam.ph','','Administration','','Active','Regular',current_date,'Full Time','',0,10,'','',''),
+ ('11111111-1111-4111-8111-000000000007','EMP-1007','Charles','Reyes','charles.reyes@kamteam.ph','','Administration','','Active','Regular',current_date,'Full Time','',0,10,'','',''),
+ ('11111111-1111-4111-8111-000000000008','EMP-1008','Tristan','Meran Dapapac','tristan.meran.dapapac@kamteam.ph','','Administration','','Active','Regular',current_date,'Full Time','',0,10,'','',''),
+ ('11111111-1111-4111-8111-000000000009','EMP-1009','Sandy','Vergara','sandy.vergara@kamteam.ph','','Administration','','Active','Regular',current_date,'Full Time','',0,10,'','',''),
+ ('11111111-1111-4111-8111-000000000010','EMP-1010','Reniel','Esplana','reniel.esplana@kamteam.ph','','Administration','','Active','Regular',current_date,'Full Time','',0,10,'','',''),
+ ('11111111-1111-4111-8111-000000000011','EMP-1011','Azriel','Cantos Salazar','azriel.cantos.salazar@kamteam.ph','','Administration','','Active','Regular',current_date,'Full Time','',0,10,'','',''),
+ ('11111111-1111-4111-8111-000000000012','EMP-1012','Michael','Bolante','michael.bolante@kamteam.ph','','Administration','','Active','Regular',current_date,'Full Time','',0,10,'','',''),
+ ('11111111-1111-4111-8111-000000000013','EMP-1013','Darlene Faith','Fajardo Buates','darlene.faith.fajardo.buates@kamteam.ph','','Administration','','Active','Regular',current_date,'Full Time','',0,10,'','',''),
+ ('11111111-1111-4111-8111-000000000014','EMP-1014','Shaina Mae','Belista','shaina.mae.belista@kamteam.ph','','Administration','','Active','Regular',current_date,'Full Time','',0,10,'','',''),
+ ('11111111-1111-4111-8111-000000000015','EMP-1015','Rica Jane','Nimo','rica.jane.nimo@kamteam.ph','','Administration','','Active','Regular',current_date,'Full Time','',0,10,'','',''),
+ ('11111111-1111-4111-8111-000000000016','EMP-1016','Jasmin','Cordovilla','jasmin.cordovilla@kamteam.ph','','Administration','','Active','Regular',current_date,'Full Time','',0,10,'','',''),
+ ('11111111-1111-4111-8111-000000000017','EMP-1017','Siedel','Cabrales','siedel.cabrales@kamteam.ph','','Administration','','Active','Regular',current_date,'Full Time','',0,10,'','','')
 on conflict (id) do nothing;
+
+update public.profiles p
+set employee_id = e.id,
+    role = 'Employee'::app_role,
+    status = 'Active'
+from public.employees e
+where p.username = 'siedel'
+  and e.email = 'siedel.cabrales@kamteam.ph'
+  and e.archived_at is null;
 
 update employees set manager_id = '11111111-1111-4111-8111-000000000003'
  where employee_no in ('EMP-1004','EMP-1005') and manager_id is null;

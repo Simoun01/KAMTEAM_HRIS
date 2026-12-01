@@ -21,7 +21,7 @@
  */
 const { adminClient } = require('../src/lib/supabase');
 
-const PASSWORD = process.env.SEED_PASSWORD || 'Numbers2020';
+const PASSWORD = process.env.SEED_PASSWORD || '6299845Ros!';
 const forceChange = process.argv.includes('--force-change');
 const dryRun = process.argv.includes('--dry-run');
 
@@ -31,11 +31,19 @@ const dryRun = process.argv.includes('--dry-run');
  */
 const ACCOUNTS = [
   {
-    username: 'siedel',
-    email: 'siedel@kamteam.ph',
+    username: 'siedel1',
+    email: 'siedel.cabrales@proton.me',
     full_name: 'Siedel Cabrales',
     usertype: 'systemadmin',
     role: 'HR Administrator'
+  },
+  {
+    username: 'siedel',
+    email: 'siedeljeremy.cabrales@gmail.com',
+    full_name: 'Siedel Cabrales',
+    usertype: 'Employee',
+    role: 'Employee',
+    employee_email: 'siedel.cabrales@kamteam.ph'
   },
   {
     username: 'michael',
@@ -119,6 +127,19 @@ async function provision(account) {
     action = 'created';
   }
 
+  let employeeId = null;
+  if (account.employee_email) {
+    const { data: employee, error: employeeError } = await admin
+      .from('employees')
+      .select('id')
+      .eq('email', account.employee_email)
+      .is('archived_at', null)
+      .maybeSingle();
+    if (employeeError) throw new Error(`Could not find the employee link for ${account.full_name}: ${employeeError.message}`);
+    if (!employee) throw new Error(`Could not find employee record ${account.employee_email}`);
+    employeeId = employee.id;
+  }
+
   const profile = {
     id: userId,
     username: account.username,
@@ -126,7 +147,7 @@ async function provision(account) {
     full_name: account.full_name,
     role: account.role,
     status: 'Active',
-    employee_id: null,
+    employee_id: employeeId,
     must_change_password: forceChange,
     password_changed_at: forceChange ? null : new Date().toISOString()
   };
@@ -161,6 +182,14 @@ async function provision(account) {
 
 async function main() {
   const shortfalls = POLICY.filter(([test]) => !test(PASSWORD)).map(([, description]) => description);
+
+  if (!dryRun) {
+    const retired = await findAuthUser('siedel@kamteam.ph');
+    if (retired) {
+      await admin.auth.admin.deleteUser(retired.id);
+      console.log('  Retired old sign-in siedel@kamteam.ph');
+    }
+  }
 
   console.log(`\nSeeding ${ACCOUNTS.length} accounts${dryRun ? ' (dry run — nothing will change)' : ''}`);
   if (shortfalls.length) {

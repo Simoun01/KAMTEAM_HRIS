@@ -4,6 +4,23 @@ Newest first. One entry per decision that someone could reasonably question
 later. The decisions of the Electron era are in the archive described in the
 last entry.
 
+## 2026-12-02 — Add the requested roster and split Siedel's administrator and employee access
+
+**Reason:** The requested roster is seeded as live employee records, with EMP-1006
+through EMP-1017 and generated `firstname.lastname@kamteam.ph` addresses. Names
+with a middle name or compound surname keep the supplied middle/compound portion
+in the employee name and use it in the generated address.
+
+Siedel Cabrales has two separate identities: `siedel1` is the
+`HR Administrator` account for management work, and `siedel` is the `Employee`
+account linked to the Siedel Cabrales employee record. This prevents the
+employee self-service account from receiving administrator privileges.
+
+**Impact:** Both seed entry points provision the two accounts with the supplied
+starting password override. The old `siedel@kamteam.ph` administrator sign-in
+is retired in favor of `siedeljeremy.cabrales@gmail.com` for Employee access and
+`siedel.cabrales@proton.me` for `siedel1`.
+
 ## 2026-12-01 — Map the two usertypes onto existing roles, and seed from a script
 
 **Reason:** The working accounts were specified as "systemadmin" and "HRIS".
