@@ -467,6 +467,34 @@ test('accounts', 'the seed password exists in one place only, and is overridable
   }
 });
 
+test('routes', 'no route asks the user client for a session it does not hold', () => {
+  // userClient() carries the access token as a header and keeps no session of
+  // its own (persistSession is off), so any auth call that reads its own
+  // storage fails with 'Auth session missing!' before a request is sent.
+  // Account-level work belongs to the Admin API, after the route has checked
+  // who is asking. Reads and writes through req.auth.db are fine: those go
+  // over the wire with the token, and RLS decides.
+  const dir = path.join(ROOT, 'src', 'routes');
+  for (const name of fs.readdirSync(dir)) {
+    const source = fs.readFileSync(path.join(dir, name), 'utf8');
+    assert.ok(!/req\.auth\.db\.auth\./.test(source),
+      `${name} calls the GoTrue client of a session-less user client`);
+  }
+});
+
+test('routes', 'changing your own password re-checks the old one first', () => {
+  const source = fs.readFileSync(path.join(ROOT, 'src', 'routes', 'auth.js'), 'utf8');
+  const route = source.slice(source.indexOf("router.post('/password'"));
+  const body = route.slice(0, route.indexOf('router.get'));
+  const reauth = body.indexOf('signInWithPassword');
+  const change = body.indexOf('updateUserById');
+  assert.ok(reauth > 0, 'the current password is no longer verified');
+  assert.ok(change > 0, 'the new password is no longer set through the Admin API');
+  assert.ok(reauth < change, 'the password is set before the old one is checked');
+  assert.ok(/updateUserById\(\s*req\.auth\.userId/.test(body),
+    'the account changed must be the one on the verified session, not one from the request');
+});
+
 // ---------------------------------------------------------------------------
 // Serverless entry point
 // ---------------------------------------------------------------------------

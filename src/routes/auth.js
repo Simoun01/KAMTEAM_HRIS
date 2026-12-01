@@ -229,7 +229,16 @@ router.post('/password', requireAuth, validateBody(schemas.changePassword), asyn
     throw new HttpError(401, 'Your current password is incorrect');
   }
 
-  const { error } = await req.auth.db.auth.updateUser({ password: newPassword });
+  // Set through the Admin API, rather than through the updateUser() helper
+  // on the user client. That client carries the access token as a header but
+  // holds no session of its own — persistSession is off — so the helper
+  // asked its own storage for a session, found none, and failed with
+  // 'Auth session missing!' before a request was ever sent. The account is
+  // identified by the id on the verified session, and the line above has
+  // just re-checked the current password, so nothing is taken on trust.
+  const { error } = await adminClient().auth.admin.updateUserById(
+    req.auth.userId, { password: newPassword }
+  );
   if (error) throw new HttpError(400, error.message);
 
   await adminClient().from('profiles')
