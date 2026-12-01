@@ -106,7 +106,13 @@ export const actions = buttons =>
  * null if it was dismissed. Validation errors from the API are shown against
  * the field they belong to.
  */
-export function modal({ title, fields = [], values = {}, submitLabel = 'Save', description = '', wide = false }) {
+export function modal({
+  title, fields = [], values = {}, submitLabel = 'Save', description = '', wide = false,
+  // Fills in the fields that are worked out from the others, as they are
+  // typed. Given the form's current values, it returns the ones to set —
+  // or nothing, to leave them as they are.
+  recompute = null
+}) {
   return new Promise(resolve => {
     const backdrop = el('div', { class: 'modal-backdrop' });
     const form = el('form', { class: 'modal-form', novalidate: true });
@@ -141,6 +147,13 @@ export function modal({ title, fields = [], values = {}, submitLabel = 'Save', d
           maxlength: field.maxlength, placeholder: field.placeholder, autocomplete: field.autocomplete || 'off',
           disabled: field.disabled
         });
+        // Read-only, not disabled: a disabled box is skipped on submit, and
+        // a figure worked out for you still has to be sent.
+        if (field.readonly) {
+          input.readOnly = true;
+          input.tabIndex = -1;
+          input.classList.add('is-derived');
+        }
         input.value = current ?? '';
       }
 
@@ -150,8 +163,44 @@ export function modal({ title, fields = [], values = {}, submitLabel = 'Save', d
       }, [
         el('span', { class: 'field-label', text: field.label + (field.required ? ' *' : '') }),
         input,
-        field.hint ? el('small', { class: 'field-hint', text: field.hint }) : null
+        field.hint
+          ? el('small', { class: 'field-hint',
+              text: typeof field.hint === 'function' ? field.hint(values) : field.hint })
+          : null
       ]));
+    }
+
+    // --------------------------- derived fields ---------------------------
+    const currentValues = () => {
+      const out = {};
+      for (const [name, { input, field }] of inputs) {
+        out[name] = field.type === 'checkbox' ? input.checked : input.value;
+      }
+      return out;
+    };
+
+    function applyDerived() {
+      if (!recompute) return;
+      const derived = recompute(currentValues()) || {};
+      for (const [name, value] of Object.entries(derived)) {
+        const entry = inputs.get(name);
+        if (!entry) continue;
+        // Never type over someone's cursor: a field they are editing is
+        // theirs until they leave it.
+        if (document.activeElement === entry.input) continue;
+        if (entry.field.type === 'checkbox') entry.input.checked = Boolean(value);
+        else entry.input.value = value ?? '';
+        const hint = entry.input.parentElement?.querySelector('.field-hint');
+        if (hint && typeof entry.field.hint === 'function') {
+          hint.textContent = entry.field.hint(currentValues());
+        }
+      }
+    }
+
+    if (recompute) {
+      form.addEventListener('input', applyDerived);
+      form.addEventListener('change', applyDerived);
+      applyDerived();
     }
 
     const close = result => { backdrop.remove(); document.removeEventListener('keydown', onKey); resolve(result); };

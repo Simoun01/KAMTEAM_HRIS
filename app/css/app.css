@@ -348,13 +348,22 @@ tbody tr:hover td { background: var(--surface-2); }
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
+/* A figure the form works out rather than asks for. It still looks like a
+   field, because it is one — it is simply not yours to type in. */
+.is-derived {
+  background: var(--surface-2);
+  color: var(--text-muted);
+  cursor: default;
+}
+.is-derived:focus { outline: none; }
+
 /* ------------------------ live screens -------------------------------
    A list that refreshes itself has to say so, or a row changing under
    someone reads as a glitch. The note is quiet and the flash is brief:
    enough to catch the eye, not enough to pull it away from the work. */
 
 .live-note {
-  font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12px; color: var(--text-muted); display: inline-flex; align-items: center; gap: 6px;
 }
 .live-note::before {
   content: ''; width: 6px; height: 6px; border-radius: 50%;

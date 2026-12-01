@@ -84,10 +84,10 @@ const TOPICS = [
     title: 'Attendance',
     intro: 'One record per employee per day. These hours feed straight into payroll, so accuracy here is what makes payroll right.',
     steps: [
-      'Press "+ Add attendance", choose the employee and the date, then enter clock-in and clock-out as 24-hour times, such as 08:30.',
+      'Press "+ Add attendance", choose the employee and the date, then pick the clock-in and clock-out times.',
       'Set Status — Present, Late, Absent, Half Day, Holiday or Rest Day.',
       'Set the Work location — Work On Site or Work From Home. The two are paid at different rates, so this matters.',
-      'Enter overtime hours separately from total hours.',
+      'Working hours and overtime fill themselves in as you set the times — you do not type them, and you cannot.',
       'Filter by status or location along the top to check a particular group.'
     ],
     buttons: [
@@ -95,7 +95,13 @@ const TOPICS = [
       ['Edit', 'Corrects a day that was entered wrongly.'],
       ['The status and location drop-downs', 'Show only late days, only absences, only work-from-home days, and so on.']
     ],
-    notes: ['The system allows only one live attendance record per employee per day; a second one for the same day is refused.']
+    notes: [
+      'A day is eight paid hours. Anything past the eighth hour is counted as overtime instead, because payroll pays the two at different rates — so the two figures never overlap and an hour is never paid twice. 9:00 to 19:30 is 8 working hours and 2.5 overtime.',
+      'A shift that crosses midnight is understood: clocking in at 22:00 and out at 06:00 is eight hours, not a mistake.',
+      'Marking someone Absent sets both figures to zero, whatever the times say. A day recorded with no times at all keeps whatever figures it was given.',
+      'The same rule runs again in the database, so the hours are identical whether the day came from this screen, from an employee clocking out in their portal, or from an import.',
+      'The system allows only one live attendance record per employee per day; a second one for the same day is refused.'
+    ]
   },
   {
     id: 'leave',

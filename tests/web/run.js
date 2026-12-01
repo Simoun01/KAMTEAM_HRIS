@@ -504,6 +504,92 @@ test('routes', 'changing your own password re-checks the old one first', () => {
 });
 
 // ---------------------------------------------------------------------------
+// Working hours and overtime
+// ---------------------------------------------------------------------------
+
+test('hours', 'a shift splits into eight paid hours and overtime', async () => {
+  // A Windows path is not a URL; pathToFileURL is what bridges the two.
+  const { splitHours, minutesOfDay, PAID_HOURS_PER_DAY } =
+    await import(require('url').pathToFileURL(path.join(APP_DIR, 'js', 'hours.js')).href);
+
+  assert.strictEqual(PAID_HOURS_PER_DAY, 8);
+
+  const cases = [
+    ['09:00', '17:00', 8, 0, 'a full day is eight hours and no overtime'],
+    ['09:00', '19:30', 8, 2.5, 'past the eighth hour is overtime, counted apart'],
+    ['08:00', '12:00', 4, 0, 'a short day is short, not topped up to eight'],
+    ['22:00', '06:00', 8, 0, 'a shift crossing midnight runs on into the next day'],
+    ['22:00', '09:00', 8, 3, 'and its overtime is counted the same way'],
+    ['09:00', '09:00', 0, 0, 'the same minute twice is no time at all']
+  ];
+  for (const [start, end, hours, overtime, why] of cases) {
+    const split = splitHours(start, end, 'Present');
+    assert.strictEqual(split.total_hours, hours, `${start}-${end}: ${why}`);
+    assert.strictEqual(split.overtime_hours, overtime, `${start}-${end}: ${why}`);
+  }
+
+  // The two never overlap: payroll pays them at different rates, so an hour
+  // counted in both would be paid twice.
+  for (const [start, end] of cases) {
+    const { total_hours: paid, overtime_hours: over } = splitHours(start, end, 'Present');
+    assert.ok(paid <= 8, 'paid hours may never exceed the eight-hour day');
+    assert.ok(paid === 8 || over === 0, 'overtime cannot begin before the eighth hour is used');
+  }
+
+  assert.deepStrictEqual(splitHours('09:00', '17:00', 'Absent'), { total_hours: 0, overtime_hours: 0 },
+    'a day nobody worked is zero, whatever the clock says');
+  assert.strictEqual(splitHours('09:00', '', 'Present'), null,
+    'with no clock-out there is nothing to work out, and nothing to overwrite');
+  assert.strictEqual(splitHours('', '', 'Present'), null);
+  assert.strictEqual(minutesOfDay('25:00'), null, 'there is no twenty-fifth hour');
+  assert.strictEqual(minutesOfDay('09:70'), null);
+  assert.strictEqual(minutesOfDay('09:30'), 570);
+});
+
+test('hours', 'the database works out the same figures, and has the last word', () => {
+  assert.match(sql, /create trigger attendance_compute_hours\s+before insert or update on public\.attendance/,
+    'the figures that drive pay must not be taken on trust from a browser');
+  const fn = sql.slice(sql.indexOf('create or replace function app.attendance_hours'));
+  const body = fn.slice(0, fn.indexOf('drop trigger if exists attendance_compute_hours'));
+  assert.match(body, /least\(worked, 8\)/, 'paid hours are capped at the eight-hour day');
+  assert.match(body, /greatest\(worked - 8, 0\)/, 'overtime is what is left past the eighth hour');
+  assert.match(body, /ended \+ 1440 - started/, 'a shift crossing midnight must not come out negative');
+  assert.match(body, /new\.status = 'Absent'/, 'an absent day is zero hours');
+  assert.match(body, /if started is null or ended is null then\s+return new;/,
+    'a day entered without times must keep the figures it was given');
+
+  // One rule, in one place: the portal's clock-out no longer sets the hours
+  // itself, or an employee's own day would split differently from an
+  // HR-entered one.
+  const portal = sql.slice(sql.lastIndexOf('create or replace function public.portal_clock_out'));
+  const portalBody = portal.slice(0, portal.indexOf('$$;'));
+  assert.ok(!/set [\s\S]*total_hours\s*=/.test(portalBody),
+    'the portal must leave the hours to the trigger');
+});
+
+test('hours', 'the form works them out and does not ask for them', () => {
+  const screen = fs.readFileSync(path.join(APP_DIR, 'js', 'screens', 'hr.js'), 'utf8');
+  const form = screen.slice(screen.indexOf('export const attendanceScreen'),
+    screen.indexOf('// -------------------------------- leave'));
+  assert.match(form, /recompute: values => splitHours/, 'the form must fill the figures in as it is typed');
+  for (const field of ['total_hours', 'overtime_hours']) {
+    const at = form.indexOf(`name: '${field}'`);
+    assert.ok(at > 0, `${field} is missing from the form`);
+    assert.ok(form.slice(at, at + 300).includes('readonly: true'),
+      `${field} is worked out, so it must not be typed in`);
+  }
+  assert.match(form, /name: 'clock_in', label: 'Clock in', type: 'time'/,
+    "a time picker, so '05:00' cannot mean five in the afternoon to the person and five in the morning to the database");
+
+  const ui = fs.readFileSync(path.join(APP_DIR, 'js', 'ui.js'), 'utf8');
+  assert.match(ui, /input\.readOnly = true/, 'a derived field is read-only');
+  assert.ok(!/field\.readonly[\s\S]{0,80}disabled = true/.test(ui),
+    'it must not be disabled: a disabled box is skipped on submit, and the figure still has to be sent');
+  assert.match(ui, /if \(document\.activeElement === entry\.input\) continue;/,
+    'a field someone is editing must not be typed over');
+});
+
+// ---------------------------------------------------------------------------
 // Payroll that closes itself off
 // ---------------------------------------------------------------------------
 const autorun = require(path.join(ROOT, 'src/lib/autorun'));

@@ -26,7 +26,11 @@ export function resourceScreen(spec) {
   const {
     module, title, subtitle, columns, fields, toPayload = v => v,
     filters = [], searchable = true, rowActions = () => [], beforeTable,
-    createLabel = 'Add record', defaultParams = {}, allowCreate = true
+    createLabel = 'Add record', defaultParams = {}, allowCreate = true,
+    // Fills in the fields a screen works out from the others, as they are
+    // typed. See the attendance screen, where hours and overtime are
+    // derived from the clock times rather than entered.
+    recompute = null
   } = spec;
 
   return async function render(container) {
@@ -144,7 +148,8 @@ export function resourceScreen(spec) {
         fields: fields(row),
         values: row || {},
         submitLabel: row ? 'Save changes' : 'Create',
-        wide: (fields(row).length > 8)
+        wide: (fields(row).length > 8),
+        recompute
       });
       if (!values) return;
       try {

@@ -341,3 +341,35 @@ whether the rows exist, not whether a particular minute was observed, so a
 period cannot be skipped. Because there is no scheduler to inspect, Settings
 shows when the check last ran and when it last produced a period — that is
 how a quiet automation is told from a broken one.
+
+## 2026-12-02 — Hours and overtime are worked out, not typed
+
+**Reason:** The attendance form asked for the clock times and then asked for
+the working hours and the overtime as well, and nothing checked that the
+three agreed. The figures that drive pay were whatever somebody keyed beside
+the times — and the two hour figures are paid at different rates, so an hour
+counted in both would be paid twice with nothing to catch it.
+
+**Decision:** One rule: a day is eight paid hours, and everything past the
+eighth hour is overtime. `app.attendance_hours()` runs before every insert
+and update on `attendance`, so the figures are the same whether a row comes
+from the HR screen, from an employee clocking out in the portal, from an
+import or from psql. The portal's clock-out stopped setting `total_hours`
+itself, because two places computing the same thing is how they come to
+disagree.
+
+The screen keeps a copy of the rule in `app/js/hours.js` purely so the boxes
+fill in as the times are entered; they are read-only, and the database has
+the last word.
+
+A clock-out earlier than the clock-in is a shift that crossed midnight, not
+an error. An Absent day is zero whatever the clock says. A day recorded with
+no times at all keeps the figures it was given — someone entered them on
+purpose, and zeroes would be a worse answer than theirs.
+
+**Impact:** The clock fields became time pickers. They had been free text,
+where `05:00` is five in the afternoon to the person typing it and five in
+the morning to the database — which turned an eight-hour day into a
+twenty-hour one. Existing rows are left as they are: they are what people
+were paid on, and rewriting them to match a rule introduced today would
+change past payslips.

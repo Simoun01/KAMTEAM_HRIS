@@ -1,6 +1,7 @@
 import { api } from '../api.js';
 import { resourceScreen } from '../resource.js';
 import { el, fmt, badge, modal, toast, toastError, card, table, clear, spinner } from '../ui.js';
+import { splitHours, hoursHint } from '../hours.js';
 import { can, employeeOptions, employeeById, setting } from '../state.js';
 
 const departments = () => setting('departments', []);
@@ -145,15 +146,29 @@ export const attendanceScreen = resourceScreen({
   fields: () => [
     { name: 'employee_id', label: 'Employee', type: 'select', options: employeeOptions(), required: true },
     { name: 'work_date', label: 'Work date', type: 'date', value: today(), required: true },
-    { name: 'clock_in', label: 'Clock in', placeholder: '08:00' },
-    { name: 'clock_out', label: 'Clock out', placeholder: '17:00' },
-    { name: 'total_hours', label: 'Total hours', type: 'number', step: '0.01', min: '0', max: '24', value: 0 },
-    { name: 'overtime_hours', label: 'Overtime hours', type: 'number', step: '0.01', min: '0', max: '24', value: 0 },
+    // A time input, not a box to type into: '05:00' typed by hand is five
+    // in the morning to the database and five in the afternoon to the
+    // person typing it, and an eight-hour day becomes a twenty-hour one.
+    { name: 'clock_in', label: 'Clock in', type: 'time' },
+    { name: 'clock_out', label: 'Clock out', type: 'time' },
+    {
+      name: 'total_hours', label: 'Working hours', type: 'number',
+      step: '0.01', min: '0', max: '24', value: 0, readonly: true,
+      hint: values => hoursHint(values.clock_in, values.clock_out, values.status)
+    },
+    {
+      name: 'overtime_hours', label: 'Overtime hours', type: 'number',
+      step: '0.01', min: '0', max: '24', value: 0, readonly: true,
+      hint: 'Everything past the eighth hour. Worked out from the times, and checked again by the database.'
+    },
     { name: 'status', label: 'Status', type: 'select', options: ['Present', 'Late', 'Absent', 'Half Day', 'Holiday', 'Rest Day'] },
     { name: 'work_state', label: 'Work location', type: 'select', options: ['Work On Site', 'Work From Home'] },
     { name: 'shift', label: 'Shift', value: 'Day Shift' },
     { name: 'notes', label: 'Notes', type: 'textarea', full: true }
-  ]
+  ],
+  // Hours and overtime are not asked for: they follow from the clock times,
+  // and the same rule runs again in the database, which has the last word.
+  recompute: values => splitHours(values.clock_in, values.clock_out, values.status)
 });
 
 // -------------------------------- leave --------------------------------
