@@ -4,6 +4,20 @@ Newest first. One entry per decision that someone could reasonably question
 later. The decisions of the Electron era are in the archive described in the
 last entry.
 
+## 2026-12-02 — Add a database function for resetting failed sign-in counters
+
+**Reason:** Sign-in lockouts are stored in `public.login_attempts`, so waiting
+for the configured window is not the only recovery path for an administrator.
+The reset is exposed as a pinned `SECURITY DEFINER` SQL function instead of a
+browser route, because only database/owner tooling should clear security state.
+
+**Impact:** Run `select public.reset_login_attempts('username');` or
+`select public.reset_login_attempts('email@example.com');` in the Supabase SQL
+editor to clear failed attempts for one account. Use
+`select public.reset_login_attempts(null, '203.0.113.10');` for one IP, or
+`select public.reset_login_attempts();` for every failed sign-in attempt.
+Successful login history remains.
+
 ## 2026-12-02 — Add the requested roster and split Siedel's administrator and employee access
 
 **Reason:** The requested roster is seeded as live employee records, with EMP-1006
@@ -228,3 +242,34 @@ preserves the URL itself is unaffected.
 **Impact:** The rewrite is scoped to `/api`, so the pages and their assets are
 still served from the CDN and never cost a function invocation. Routing no
 longer depends on how a platform reads a bracketed filename.
+
+## 2026-12-02 — Live screens from the audit trail, polled, not pushed
+
+**Reason:** Two people working the same morning saw different data, and the
+only cure was pressing refresh. The obvious answer — a websocket — is not
+available here twice over. The API runs as a Vercel function with a
+fifteen-second ceiling, so it cannot hold a connection open; and the browser
+deliberately holds no Supabase credentials, so it cannot open Supabase's own
+realtime socket either. Keeping a socket would have meant either a second
+long-running service to deploy and watch, or putting a Supabase token in the
+browser and giving up the property that the whole front end is built on.
+
+**Decision:** A change feed, polled. Every row change in every module already
+lands in `audit_logs` tagged with the module name the API and the permission
+matrix use, so nothing new is written: `GET /api/changes?cursor=…` reports
+which modules have moved since the caller last asked. The cursor is the
+identity column of `audit_logs` and `security_events`, not a timestamp, so
+nothing is missed or repeated when two changes share a clock tick. One poller
+serves the whole page; screens subscribe to the modules they show and reload
+their own data, so there remains one way for a list to be built.
+
+A module the caller may not read is left out of the answer entirely, so the
+feed tells nobody anything the next request would not have told them anyway.
+
+**Impact:** The page cannot tell this from a socket: six seconds while
+someone is working, thirty once they have stopped, nothing at all while the
+tab is hidden, and an immediate ask on returning to it. A refresh waits while
+a dialog is open or a cursor is in a field, so it never moves the ground
+under an edit. An Employee account is refused the feed — which modules the
+company has touched is not their business — so the portal re-reads its own
+dashboard on focus instead.

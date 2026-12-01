@@ -18,8 +18,8 @@ function barChart(rows, { labelKey, valueKey, max = null }) {
   }));
 }
 
-export async function overviewScreen(container) {
-  clear(container).append(spinner());
+export async function overviewScreen(container, { quiet = false } = {}) {
+  if (!quiet) clear(container).append(spinner());
   try {
     const { data } = await api.get('/api/reports/dashboard');
     const tiles = el('div', { class: 'stat-grid stat-grid-wide' }, [
@@ -57,12 +57,15 @@ export async function overviewScreen(container) {
       can('audit') ? card('Recent activity', 'From the audit trail', activity) : el('span')
     );
   } catch (error) {
+    // A refresh nobody asked for keeps the figures already on screen: they
+    // are a minute old, which beats replacing them with an error.
+    if (quiet) return;
     clear(container).append(el('p', { class: 'form-error', text: error.message }));
   }
 }
 
-export async function reportsScreen(container) {
-  clear(container).append(spinner());
+export async function reportsScreen(container, { quiet = false } = {}) {
+  if (!quiet) clear(container).append(spinner());
   try {
     const { data } = await api.get('/api/reports/overview');
 
@@ -143,6 +146,9 @@ export async function reportsScreen(container) {
       headcount, attendance, payroll, leave, funnel, expiring
     );
   } catch (error) {
+    // A refresh nobody asked for leaves what is on screen alone: stale
+    // figures beat an error page replacing a screen being read.
+    if (quiet) return;
     clear(container).append(el('p', { class: 'form-error', text: error.message }));
   }
 }

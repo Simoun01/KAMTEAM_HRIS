@@ -265,6 +265,14 @@ test('http', 'an unauthenticated read is refused with 401', async () => {
   assert.strictEqual((await response.json()).error, 'Authentication required');
 });
 
+test('http', 'the change feed is not readable without a session', async () => {
+  // It names which modules have changed, so it answers to a session like
+  // every other read, not to anyone who asks.
+  const response = await call('GET', '/api/changes');
+  assert.strictEqual(response.status, 401);
+  assert.strictEqual((await response.json()).error, 'Authentication required');
+});
+
 test('http', 'every API response carries the hardening headers', async () => {
   const response = await call('GET', '/api/employees');
   assert.strictEqual(response.headers.get('x-content-type-options'), 'nosniff');
@@ -493,6 +501,82 @@ test('routes', 'changing your own password re-checks the old one first', () => {
   assert.ok(reauth < change, 'the password is set before the old one is checked');
   assert.ok(/updateUserById\(\s*req\.auth\.userId/.test(body),
     'the account changed must be the one on the verified session, not one from the request');
+});
+
+// ---------------------------------------------------------------------------
+// Live screens
+// ---------------------------------------------------------------------------
+const changes = require(path.join(ROOT, 'src/routes/changes'));
+
+test('live', 'the cursor survives a round trip and rejects anything else', () => {
+  // The browser treats the cursor as opaque and hands it straight back, so
+  // the only thing that matters is that it comes back as it went out, and
+  // that nothing else is mistaken for one.
+  const round = changes.parseCursor(changes.formatCursor(1234, 56));
+  assert.deepStrictEqual(round, { audit: 1234, security: 56 });
+  assert.deepStrictEqual(changes.parseCursor(changes.formatCursor(0, 0)), { audit: 0, security: 0 });
+  for (const bad of ['', null, undefined, 'a1', 'a1.s', 'aN.sN', '1.2', 'a-1.s2', "a1.s2'; drop table"]) {
+    assert.strictEqual(changes.parseCursor(bad), null, `${JSON.stringify(bad)} was accepted as a cursor`);
+  }
+});
+
+test('live', 'the feed is built from the trail, and reports only what it may', () => {
+  const source = fs.readFileSync(path.join(ROOT, 'src', 'routes', 'changes.js'), 'utf8');
+  assert.ok(source.includes("from('audit_logs')"),
+    'the feed should read the trail every change already writes, not a table of its own');
+  assert.match(source, /req\.auth\.can\(module, 'read'\)/,
+    'a module the caller may not read must not be named in the answer');
+  assert.ok(/router\.get\('\/changes', requireAuth/.test(source), 'the feed must require a session');
+  assert.ok(changes.SCAN_LIMIT > 0 && changes.SCAN_LIMIT <= 2000,
+    'one poll should look at a bounded number of rows');
+});
+
+test('live', 'the poller stops for a hidden tab and backs off on failure', () => {
+  const source = fs.readFileSync(path.join(APP_DIR, 'js', 'live.js'), 'utf8');
+  assert.ok(source.includes('document.hidden'), 'a hidden tab must not keep polling');
+  assert.ok(source.includes('visibilitychange'), 'returning to the tab should refresh it at once');
+  assert.match(source, /failures/, 'a failing request must back off rather than repeat at full rate');
+  // It asks what changed; it never fetches records. Screens load their own
+  // data, so there is one way for a list to be built, not two.
+  assert.ok(!/api\.(list|create|update|remove)\(/.test(source),
+    'live.js should not fetch records itself');
+});
+
+test('live', 'a refresh nobody asked for never interrupts an edit', () => {
+  const live = fs.readFileSync(path.join(APP_DIR, 'js', 'live.js'), 'utf8');
+  assert.match(live, /modal-backdrop/, 'an open dialog must count as busy');
+  assert.match(live, /'INPUT', 'SELECT', 'TEXTAREA'/, 'a cursor in a field must count as busy');
+
+  const resource = fs.readFileSync(path.join(APP_DIR, 'js', 'resource.js'), 'utf8');
+  assert.match(resource, /watch\(module,/, 'list screens should subscribe to their own module');
+  assert.match(resource, /quiet = false/, 'a live refresh must not blank the table to a spinner');
+  assert.match(resource, /busy\(\)/, 'a live refresh must wait while the person is mid-edit');
+});
+
+test('live', 'every screen is covered, by its own module or a named list', () => {
+  const source = fs.readFileSync(path.join(APP_DIR, 'js', 'app.js'), 'utf8');
+  const table = source.slice(source.indexOf('const SCREENS = ['), source.indexOf('const available'));
+
+  // Entries span more than one line once a screen names several modules, so
+  // the table is split on the entries themselves rather than on lines.
+  const entries = table.split('{ id:').slice(1);
+  assert.ok(entries.length >= 18, `expected the full screen list, found ${entries.length}`);
+  for (const entry of entries) {
+    const id = /^ ?'([^']+)'/.exec(entry)[1];
+    assert.ok(entry.includes('module:') || entry.includes('watches:'),
+      `the ${id} screen names no module, so nothing would ever refresh it`);
+  }
+
+  // The dashboard and the reports are drawn from other modules' records, so
+  // their own name would never tell them anything had changed.
+  for (const id of ['overview', 'reports']) {
+    const entry = entries.find(e => e.startsWith(` '${id}'`));
+    assert.ok(entry.includes('watches:'), `${id} is built from other modules and must list them`);
+  }
+
+  assert.ok(source.includes('releaseWatchers()'),
+    'leaving a screen must drop its subscriptions, or they accumulate');
+  assert.ok(source.includes('startLive()'), 'nothing starts the poller');
 });
 
 // ---------------------------------------------------------------------------

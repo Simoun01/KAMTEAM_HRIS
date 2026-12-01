@@ -185,8 +185,8 @@ async function generateFromAttendance(reload) {
 
 // -------------------------- compensation rules -------------------------
 
-export async function payrollRulesScreen(container) {
-  clear(container).append(spinner());
+export async function payrollRulesScreen(container, { quiet = false } = {}) {
+  if (!quiet) clear(container).append(spinner());
   try {
     const { data } = await api.get('/api/payroll-rules');
     const { versions, current } = data;
@@ -245,6 +245,9 @@ export async function payrollRulesScreen(container) {
       card('Rate history', 'Each version is kept so any past payslip can be explained.', versionTable)
     );
   } catch (error) {
+    // A refresh nobody asked for leaves what is on screen alone: stale
+    // figures beat an error page replacing a screen being read.
+    if (quiet) return;
     clear(container).append(el('p', { class: 'form-error', text: error.message }));
   }
 }

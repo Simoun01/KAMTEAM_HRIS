@@ -43,6 +43,11 @@ export const fmt = {
     return Number.isNaN(date.getTime()) ? String(value)
       : date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
   },
+  time(value = new Date()) {
+    const date = value instanceof Date ? value : new Date(value);
+    return Number.isNaN(date.getTime()) ? String(value)
+      : date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  },
   name: employee => (employee ? `${employee.first_name} ${employee.last_name}` : '—'),
   text: value => (value === null || value === undefined || value === '' ? '—' : String(value))
 };

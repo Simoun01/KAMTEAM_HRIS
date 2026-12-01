@@ -9,6 +9,7 @@ import {
 import { payrollScreen, payrollRulesScreen } from './screens/payroll.js';
 import { accountsScreen, settingsScreen, auditScreen, securityScreen } from './screens/admin.js';
 import { openHelp } from './help.js';
+import { startLive, releaseWatchers, redrawOn, isWatched } from './live.js';
 
 /**
  * Every screen names the permission it needs. The sidebar is built from the
@@ -17,7 +18,12 @@ import { openHelp } from './help.js';
  * database both refuse it.
  */
 const SCREENS = [
-  { id: 'overview', label: 'Overview', icon: '◉', render: overviewScreen },
+  // `watches` is for a screen whose figures come from modules other than its
+  // own: the dashboard counts nine of them, and the reports are drawn from
+  // the records behind them. Everything else watches the module it shows.
+  { id: 'overview', label: 'Overview', icon: '◉', render: overviewScreen,
+    watches: ['employees', 'attendance', 'leave', 'applicants', 'payroll',
+              'tasks', 'portal_requests', 'documents', 'announcements'] },
   { id: 'employees', label: 'Employees', icon: '◍', module: 'employees', render: employeesScreen },
   { id: 'attendance', label: 'Attendance', icon: '◷', module: 'attendance', render: attendanceScreen },
   { id: 'leave', label: 'Leave', icon: '◎', module: 'leave', render: leaveScreen },
@@ -30,7 +36,8 @@ const SCREENS = [
   { id: 'announcements', label: 'Announcements', icon: '◫', module: 'announcements', render: announcementsScreen },
   { id: 'tasks', label: 'Tasks', icon: '☑', module: 'tasks', render: tasksScreen },
   { id: 'requests', label: 'Employee requests', icon: '◰', module: 'portal_requests', render: portalRequestsScreen },
-  { id: 'reports', label: 'Reports', icon: '◱', module: 'reports', render: reportsScreen },
+  { id: 'reports', label: 'Reports', icon: '◱', module: 'reports', render: reportsScreen,
+    watches: ['employees', 'attendance', 'leave', 'payroll'] },
   { id: 'accounts', label: 'Accounts', icon: '◪', module: 'accounts', render: accountsScreen },
   { id: 'security', label: 'Security', icon: '⛨', module: 'security', render: securityScreen },
   { id: 'audit', label: 'Audit trail', icon: '◲', module: 'audit', render: auditScreen },
@@ -57,11 +64,30 @@ async function show(id) {
     return;
   }
   setActive(screen.id);
+  // The screen being replaced takes its live subscriptions with it; the new
+  // one registers its own as it renders.
+  releaseWatchers();
   try {
     await screen.render(content());
+    keepLive(screen);
   } catch (error) {
     clear(content()).append(el('p', { class: 'form-error', text: error.message }));
   }
+}
+
+/**
+ * Makes the screen that has just been drawn keep itself current.
+ *
+ * A list screen built on resourceScreen has already subscribed and refreshes
+ * its rows in place, which is better than redrawing it, so it is left alone.
+ * Anything else is redrawn whole, quietly — `quiet` tells a screen not to
+ * clear itself to a spinner for a refresh nobody asked for.
+ */
+function keepLive(screen) {
+  const modules = screen.watches || (screen.module ? [screen.module] : []);
+  const unwatched = modules.filter(module => !isWatched(module));
+  if (!unwatched.length) return;
+  redrawOn(unwatched, content(), () => screen.render(content(), { quiet: true }));
 }
 
 function buildNav() {
@@ -176,6 +202,11 @@ async function start() {
   await show(location.hash.slice(1) || 'overview');
 
   if (state.user.must_change_password) await changeOwnPassword({ forced: true });
+
+  // From here the screens keep themselves current: the poller tells each one
+  // when its module has changed and it reloads itself. Nobody has to press
+  // refresh to see what a colleague has just done.
+  startLive();
 
   // Reference lists change rarely; refresh them quietly so long-open tabs do
   // not drift from the database.

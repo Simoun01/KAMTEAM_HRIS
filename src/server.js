@@ -74,6 +74,7 @@ app.use('/api', blockEmployeeFromAdminApi);
 app.use('/api/portal', require('./routes/portal'));
 app.use('/api/documents', require('./routes/documents'));
 app.use('/api/accounts', require('./routes/accounts'));
+app.use('/api', require('./routes/changes'));
 app.use('/api', require('./routes/oversight'));
 app.use('/api', require('./routes/modules'));
 

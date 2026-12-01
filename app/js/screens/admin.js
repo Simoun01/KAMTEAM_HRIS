@@ -6,8 +6,8 @@ const ROLES = ['HR Administrator', 'HR Manager', 'Recruitment Officer', 'Payroll
 
 // ------------------------------- accounts ------------------------------
 
-export async function accountsScreen(container) {
-  clear(container).append(spinner());
+export async function accountsScreen(container, { quiet = false } = {}) {
+  if (!quiet) clear(container).append(spinner());
   try {
     const [{ data: accounts }, { data: sessions }] = await Promise.all([
       api.get('/api/accounts'),
@@ -92,6 +92,9 @@ export async function accountsScreen(container) {
       card('Role permissions', 'The matrix the database itself enforces (table role_permissions).', await permissionMatrix())
     );
   } catch (error) {
+    // A refresh nobody asked for leaves what is on screen alone: stale
+    // figures beat an error page replacing a screen being read.
+    if (quiet) return;
     clear(container).append(el('p', { class: 'form-error', text: error.message }));
   }
 }
@@ -194,8 +197,8 @@ const LIST_SETTINGS = [
   ['document_categories', 'Document categories']
 ];
 
-export async function settingsScreen(container) {
-  clear(container).append(spinner());
+export async function settingsScreen(container, { quiet = false } = {}) {
+  if (!quiet) clear(container).append(spinner());
   try {
     await loadReferenceData({ force: true });
     const settings = state.settings;
@@ -296,19 +299,25 @@ export async function settingsScreen(container) {
       card('Maintenance', 'Destructive operations', maintenance)
     );
   } catch (error) {
+    // A refresh nobody asked for leaves what is on screen alone: stale
+    // figures beat an error page replacing a screen being read.
+    if (quiet) return;
     clear(container).append(el('p', { class: 'form-error', text: error.message }));
   }
 }
 
 // ------------------------------ audit trail ----------------------------
 
-export async function auditScreen(container) {
+export async function auditScreen(container, { quiet = false } = {}) {
   const query = { limit: 100, offset: 0 };
   const body = el('div');
   const countLabel = el('span', { class: 'muted' });
 
-  const reload = async () => {
-    clear(body).append(spinner());
+  // The trail grows with every change anyone makes, so it is the screen a
+  // live refresh matters most on — and the one where a spinner would be
+  // flashing constantly. The rows are swapped in once they have arrived.
+  const reload = async ({ silent = quiet } = {}) => {
+    if (!silent) clear(body).append(spinner());
     try {
       const result = await api.get('/api/audit', query);
       countLabel.textContent = `${fmt.number(result.count || 0)} entries`;
@@ -327,6 +336,7 @@ export async function auditScreen(container) {
         { label: 'From', render: row => fmt.text(row.ip_address) }
       ], result.data, { empty: 'No audit entries match these filters.' }));
     } catch (error) {
+      if (silent) return;
       clear(body).append(el('p', { class: 'form-error', text: error.message }));
     }
   };
@@ -366,8 +376,8 @@ export async function auditScreen(container) {
 
 // ---------------------------- security centre --------------------------
 
-export async function securityScreen(container) {
-  clear(container).append(spinner());
+export async function securityScreen(container, { quiet = false } = {}) {
+  if (!quiet) clear(container).append(spinner());
   try {
     const { data } = await api.get('/api/security/overview');
     const reload = () => securityScreen(container);
@@ -437,6 +447,9 @@ export async function securityScreen(container) {
       card('Recent sign-in attempts', 'The last seven days.', attempts)
     );
   } catch (error) {
+    // A refresh nobody asked for leaves what is on screen alone: stale
+    // figures beat an error page replacing a screen being read.
+    if (quiet) return;
     clear(container).append(el('p', { class: 'form-error', text: error.message }));
   }
 }

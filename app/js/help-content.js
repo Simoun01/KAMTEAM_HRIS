@@ -36,6 +36,8 @@ const SHARED = {
     ['Previous / Next', 'Moves through a long list one page at a time.']
   ],
   notes: [
+    'The lists keep themselves up to date. When a colleague adds or changes a record, it appears on your screen within a few seconds and "Updated" shows beside the record count — you never need to reload the page.',
+    'A list will not refresh itself while you are in the middle of something. If a form is open or you are typing in the search box, it waits until you are finished.',
     'You only see the screens and buttons your role allows. If a button described here is missing, your role does not have that permission — that is not a fault.',
     'Every change you make is recorded in the audit trail with your name against it.'
   ]

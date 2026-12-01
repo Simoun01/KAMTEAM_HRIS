@@ -1,6 +1,7 @@
 import { api } from './api.js';
 import { el, clear, table, actions, modal, confirmAction, toast, toastError, card, spinner, fmt } from './ui.js';
 import { can } from './state.js';
+import { watch, busy, pollNow } from './live.js';
 
 /**
  * Builds a standard module screen: filter bar, paged table, and create, edit,
@@ -33,8 +34,16 @@ export function resourceScreen(spec) {
     const body = el('div');
     const countLabel = el('span', { class: 'muted' });
 
-    const reload = async () => {
-      clear(body).append(spinner());
+    const liveLabel = el('span', { class: 'live-note', hidden: true });
+
+    /**
+     * `quiet` is a refresh nobody asked for: it arrives because the data
+     * changed under them. It leaves the current rows on screen until the new
+     * ones are ready, so the table does not blink, and says so afterwards
+     * rather than silently rewriting what they were reading.
+     */
+    const reload = async ({ quiet = false } = {}) => {
+      if (!quiet) clear(body).append(spinner());
       try {
         const result = await api.list(module, query);
         const rows = result.data || [];
@@ -49,10 +58,44 @@ export function resourceScreen(spec) {
           rows,
           { empty: `No ${title.toLowerCase()} match the current filters.` }
         ));
+        if (quiet) noteUpdate();
       } catch (error) {
+        // A quiet refresh that fails keeps what is on screen: the rows are
+        // stale, not wrong, and a network blip should not empty the table.
+        if (quiet) return;
         clear(body).append(el('p', { class: 'form-error', text: error.message }));
       }
     };
+
+    let noteTimer = null;
+    function noteUpdate() {
+      liveLabel.textContent = `Updated ${fmt.time()}`;
+      liveLabel.hidden = false;
+      body.classList.remove('just-updated');
+      void body.offsetWidth;            // restart the fade
+      body.classList.add('just-updated');
+      clearTimeout(noteTimer);
+      noteTimer = setTimeout(() => { liveLabel.hidden = true; }, 8000);
+    }
+
+    // Someone else's change to this module refreshes the list without anyone
+    // pressing anything. If the person is mid-edit — a dialog open, a cursor
+    // in the search box — it waits and comes back on the next tick, so a
+    // refresh never moves the ground under them.
+    let waitForQuiet = null;
+    const refreshWhenFree = () => {
+      if (busy()) {
+        // Wait for the dialog to close or the typing to stop, and keep
+        // waiting: another change may never arrive to remind us.
+        clearTimeout(waitForQuiet);
+        waitForQuiet = setTimeout(refreshWhenFree, 1500);
+        return;
+      }
+      clearTimeout(waitForQuiet);
+      waitForQuiet = null;
+      reload({ quiet: true });
+    };
+    watch(module, refreshWhenFree);
 
     const hasRowActions = () => can(module, 'write') || can(module, 'delete') || rowActions({}, reload).length;
 
@@ -110,6 +153,7 @@ export function resourceScreen(spec) {
         else await api.create(module, payload);
         toast(row ? 'Changes saved' : 'Record created', 'good');
         reloadFn();
+        pollNow();
       } catch (error) {
         toastError(error);
       }
@@ -162,6 +206,7 @@ export function resourceScreen(spec) {
 
     const pager = el('div', { class: 'pager' }, [
       countLabel,
+      liveLabel,
       el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: 'Previous', onclick: () => {
         query.offset = Math.max(0, (query.offset || 0) - query.limit);
         reload();

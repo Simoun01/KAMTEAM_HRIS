@@ -338,6 +338,39 @@ async function start() {
   render();
 
   if (session.must_change_password) await changePassword();
+  keepCurrent();
+}
+
+/**
+ * Keeps the portal current without anyone reloading it.
+ *
+ * It does not use the change feed the HR screens poll: that feed names which
+ * modules have changed across the whole company, which is not an employee's
+ * business, and an Employee account is refused it. What an employee needs is
+ * narrower — a decision on their own leave, a new payslip, a new
+ * announcement — so the portal simply re-reads its own dashboard: whenever
+ * the tab is brought back to the front, and quietly every couple of minutes
+ * while it is being looked at.
+ */
+function keepCurrent() {
+  let refreshing = false;
+  const refresh = async () => {
+    if (refreshing || document.hidden) return;
+    if (document.querySelector('.modal-backdrop')) return;   // mid-form
+    refreshing = true;
+    try {
+      await load();
+      render();
+    } catch {
+      // Stale figures beat an error replacing a screen being read.
+    } finally {
+      refreshing = false;
+    }
+  };
+
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+  window.addEventListener('focus', refresh);
+  setInterval(refresh, 2 * 60 * 1000);
 }
 
 start();

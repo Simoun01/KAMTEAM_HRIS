@@ -479,8 +479,8 @@ export const documentsScreen = resourceScreen({
 
 // --------------------------- portal requests ---------------------------
 
-export async function portalRequestsScreen(container) {
-  clear(container).append(spinner());
+export async function portalRequestsScreen(container, { quiet = false } = {}) {
+  if (!quiet) clear(container).append(spinner());
   try {
     const { data } = await api.get('/api/portal-requests');
     const decide = async (row, status) => {
@@ -519,6 +519,9 @@ export async function portalRequestsScreen(container) {
       ], data, { empty: 'No employee requests yet.' })
     ));
   } catch (error) {
+    // A refresh nobody asked for leaves what is on screen alone: stale
+    // figures beat an error page replacing a screen being read.
+    if (quiet) return;
     clear(container).append(el('p', { class: 'form-error', text: error.message }));
   }
 }
