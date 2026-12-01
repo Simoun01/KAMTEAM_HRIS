@@ -35,9 +35,34 @@ function errorMessage(payload, status) {
   return `Request failed (${status})`;
 }
 
+/**
+ * The token the double-submit guard compares against its cookie.
+ *
+ * On a first visit there is no cookie to read: the pages come from the CDN,
+ * so the server never sees the request for /login and cannot set one on the
+ * way past. Asking for it is a safe GET, which the guard lets through.
+ */
+async function csrfToken() {
+  const held = readCookie('hris_csrf');
+  if (held) return held;
+
+  let issued = '';
+  try {
+    const response = await fetch('/api/auth/csrf', {
+      headers: { Accept: 'application/json' },
+      credentials: 'same-origin'
+    });
+    if (response.ok) issued = (await response.json())?.data?.csrf_token || '';
+  } catch { /* offline, or the API is unreachable: the write will say so */ }
+
+  // The cookie is what the server compares against, so prefer it; the body is
+  // the fallback for the moment before the browser has stored it.
+  return readCookie('hris_csrf') || issued;
+}
+
 async function request(method, url, { body, raw = false, formData } = {}) {
   const headers = { Accept: 'application/json' };
-  if (!['GET', 'HEAD'].includes(method)) headers['X-CSRF-Token'] = readCookie('hris_csrf');
+  if (!['GET', 'HEAD'].includes(method)) headers['X-CSRF-Token'] = await csrfToken();
   if (body !== undefined) headers['Content-Type'] = 'application/json';
 
   const response = await fetch(url, {

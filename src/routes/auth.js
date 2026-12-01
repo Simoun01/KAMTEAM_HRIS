@@ -52,6 +52,27 @@ async function registerSession(userId, req) {
   return data.id;
 }
 
+// -------------------------------- CSRF --------------------------------
+
+/**
+ * Hands the sign-in page a CSRF token before it has a session.
+ *
+ * The double-submit guard needs a readable cookie to compare the header
+ * against, and nothing had issued one at this point: a token is set when a
+ * session starts, which is exactly what sign-in is trying to do. Serving the
+ * pages from a CDN makes it unavoidable — the server never sees the request
+ * for /login, so it cannot set the cookie on the way past.
+ *
+ * Safe to call unauthenticated: the token is not a credential. It proves only
+ * that the caller can read a cookie on this origin, which a cross-site form
+ * post cannot do.
+ */
+router.get('/csrf', (req, res) => {
+  const token = req.cookies?.[config.session.csrfCookie] || issueCsrfToken(res);
+  res.set('Cache-Control', 'no-store');
+  res.json({ data: { csrf_token: token } });
+});
+
 // ------------------------------- sign in ------------------------------
 
 router.post('/login', loginLimiter, validateBody(schemas.login), asyncRoute(async (req, res) => {

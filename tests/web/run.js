@@ -302,6 +302,30 @@ test('http', 'sign-in validates its input before touching the database', async (
   assert.ok(Array.isArray(payload.fields) && payload.fields.length >= 1);
 });
 
+test('http', 'a signed-out visitor can be issued the CSRF token sign-in needs', async () => {
+  const response = await call('GET', '/api/auth/csrf');
+  assert.strictEqual(response.status, 200, 'the sign-in page must be able to ask for a token');
+  const token = (await response.json())?.data?.csrf_token;
+  assert.ok(token && token.length >= 20, 'no token was returned');
+
+  // The guard compares the header against the cookie, so the cookie has to be
+  // set in the same response, and it has to be readable by the page.
+  const setCookie = response.headers.get('set-cookie') || '';
+  assert.match(setCookie, /hris_csrf=/, 'the token was not set as a cookie');
+  assert.ok(!/httponly/i.test(setCookie), 'the page has to read this one back');
+  assert.ok(setCookie.includes(token), 'the cookie and the returned token must match');
+});
+
+test('http', 'that token then lets a write through the CSRF guard', async () => {
+  const issued = await call('GET', '/api/auth/csrf');
+  const token = (await issued.json())?.data?.csrf_token;
+  const response = await call('POST', '/api/auth/login', {
+    headers: { Cookie: `hris_csrf=${token}`, 'X-CSRF-Token': token },
+    body: { username: 'nobody', password: 'wrong-but-well-formed' }
+  });
+  assert.notStrictEqual(response.status, 403, 'the token the server issued was refused');
+});
+
 test('http', 'the session endpoint reports no session rather than failing', async () => {
   const response = await call('GET', '/api/auth/session');
   assert.strictEqual(response.status, 401);
