@@ -18,13 +18,14 @@ const SHARED = {
     + 'Performance, Announcements and Tasks are all the same screen with different '
     + 'columns. Learn it once and you know all ten.',
   steps: [
-    'Pick the screen you want from the menu down the left side.',
+    'Pick the screen you want from the menu down the left side. It is grouped into sections — People, Time & pay, Workplace, Reporting and Administration — so press a heading to open or close it. The sections you leave open are remembered on this computer.',
     'Narrow the list with the search box and the drop-downs along the top.',
     'Use "+ Add…" on the right to create a record; a form opens and you fill it in.',
     'Use the buttons at the right-hand end of a row to work on that one record.',
     'Long lists are shown a page at a time — "Previous" and "Next" sit under the table, next to the record count.'
   ],
   buttons: [
+    ['The section headings', 'Open and close a group of screens. A closed one shows how many screens are inside it, and the section holding the screen you are on opens itself.'],
     ['Search…', 'Types as you go and filters the list. It looks through names, numbers and the main text of each record.'],
     ['The drop-downs', 'Limit the list to one status, department, stage or similar. Choose the blank first option to clear it again.'],
     ['Show archived', 'Archived records are hidden by default. Tick this to see them alongside the rest.'],

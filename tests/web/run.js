@@ -698,6 +698,50 @@ test('live', 'a refresh nobody asked for never interrupts an edit', () => {
   assert.match(resource, /busy\(\)/, 'a live refresh must wait while the person is mid-edit');
 });
 
+test('frontend', 'the sidebar files every screen in exactly one section', () => {
+  const source = fs.readFileSync(path.join(APP_DIR, 'js', 'app.js'), 'utf8');
+  const table = source.slice(source.indexOf('const SCREENS = ['), source.indexOf('const available'));
+  const ids = [...table.matchAll(/\{ id: '([^']+)'/g)].map(match => match[1]);
+
+  const groups = source.slice(source.indexOf('const NAV_GROUPS = ['), source.indexOf('const OPEN_GROUPS'));
+  const filed = [...groups.matchAll(/screens: \[([^\]]+)\]/g)]
+    .flatMap(match => [...match[1].matchAll(/'([^']+)'/g)].map(inner => inner[1]));
+
+  const seen = new Set();
+  for (const id of filed) {
+    assert.ok(!seen.has(id), `${id} is filed in two sections`);
+    seen.add(id);
+    assert.ok(ids.includes(id), `the sidebar files ${id}, which is not a screen`);
+  }
+  // Overview is deliberately outside the sections: it is where the
+  // application opens, and it should not be behind a closed heading.
+  const loose = ids.filter(id => !seen.has(id));
+  assert.deepStrictEqual(loose, ['overview'],
+    `these screens are in no section and would sit loose at the top: ${loose.join(', ')}`);
+
+  // The four screens of one job belong together; that was the point.
+  const timeAndPay = /id: 'time-pay'[^}]+screens: \[([^\]]+)\]/.exec(groups);
+  assert.ok(timeAndPay, 'the time and pay section is missing');
+  for (const id of ['attendance', 'leave', 'payroll', 'payroll-rules']) {
+    assert.ok(timeAndPay[1].includes(`'${id}'`), `${id} should sit with the rest of payroll`);
+  }
+});
+
+test('frontend', 'a section opens when it holds the screen you are on', () => {
+  const source = fs.readFileSync(path.join(APP_DIR, 'js', 'app.js'), 'utf8');
+  assert.match(source, /const group = groupOf\(id\);/,
+    'setActive must know which section the screen is in');
+  assert.match(source, /if \(section && section\.dataset\.open !== 'true'\) toggleGroup\(section, true\);/,
+    'a screen reached from a bookmark must not be hidden inside a closed section');
+  assert.match(source, /if \(!screens\.length\) continue;/,
+    'a section whose screens this role cannot see must not be an empty heading');
+  assert.match(source, /aria-expanded/, 'the toggle must say whether it is open');
+  // Remembering is a convenience, and storage can throw or come back empty.
+  const remembering = source.slice(source.indexOf('function openGroups'), source.indexOf('const groupOf'));
+  assert.ok((remembering.match(/catch/g) || []).length >= 2,
+    'every read and write of localStorage must be wrapped, or a private window breaks the sidebar');
+});
+
 test('live', 'every screen is covered, by its own module or a named list', () => {
   const source = fs.readFileSync(path.join(APP_DIR, 'js', 'app.js'), 'utf8');
   const table = source.slice(source.indexOf('const SCREENS = ['), source.indexOf('const available'));

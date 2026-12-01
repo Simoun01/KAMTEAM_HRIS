@@ -46,15 +46,76 @@ const SCREENS = [
 
 const available = () => SCREENS.filter(screen => !screen.module || can(screen.module, 'read'));
 
+/**
+ * The sidebar, in sections.
+ *
+ * Eighteen screens in one list is a wall of words to read every time you
+ * look for one. Grouped, you read five headings and open the one you want,
+ * and the four screens that belong to one job — attendance, leave, payroll
+ * and the rules that price them — sit together instead of being scattered
+ * down the list by accident of order.
+ *
+ * Overview is deliberately outside the sections: it is where the
+ * application opens, and burying the first screen inside a closed section
+ * would be a strange thing to do to it.
+ */
+const NAV_GROUPS = [
+  { id: 'people', label: 'People', icon: '◍', screens: ['employees', 'recruitment', 'onboarding', 'performance'] },
+  { id: 'time-pay', label: 'Time & pay', icon: '▣', screens: ['attendance', 'leave', 'payroll', 'payroll-rules'] },
+  { id: 'workplace', label: 'Workplace', icon: '◫', screens: ['announcements', 'tasks', 'requests', 'documents'] },
+  { id: 'insight', label: 'Reporting', icon: '◱', screens: ['reports', 'audit'] },
+  { id: 'admin', label: 'Administration', icon: '⚙', screens: ['accounts', 'security', 'settings'] }
+];
+
+/** Which sections this person last left open. Their own browser's business. */
+const OPEN_GROUPS = 'hris_nav_open';
+
+function openGroups() {
+  try {
+    const held = JSON.parse(localStorage.getItem(OPEN_GROUPS));
+    if (Array.isArray(held)) return new Set(held);
+  } catch { /* private window, cleared storage, or nothing stored yet */ }
+  return null;
+}
+
+function rememberGroups(open) {
+  try { localStorage.setItem(OPEN_GROUPS, JSON.stringify([...open])); } catch { /* not essential */ }
+}
+
+/** The section a screen lives in, so opening a screen opens its section. */
+const groupOf = screenId =>
+  NAV_GROUPS.find(group => group.screens.includes(screenId))?.id || null;
+
 const content = () => document.getElementById('content');
 const nav = () => document.getElementById('nav');
 
 function setActive(id) {
-  for (const button of nav().querySelectorAll('button')) {
+  for (const button of nav().querySelectorAll('[data-screen]')) {
     button.classList.toggle('active', button.dataset.screen === id);
+  }
+  // A screen reached from a link or a bookmark may be inside a section the
+  // person had closed; it would be invisible, so the section opens.
+  const group = groupOf(id);
+  if (group) {
+    const section = nav().querySelector(`[data-group="${group}"]`);
+    if (section && section.dataset.open !== 'true') toggleGroup(section, true);
+  }
+  for (const section of nav().querySelectorAll('[data-group]')) {
+    section.classList.toggle('has-active', section.dataset.group === group);
   }
   const screen = SCREENS.find(s => s.id === id);
   document.title = `${screen ? screen.label : 'HRIS'} · KAM TEAM HRIS`;
+}
+
+function toggleGroup(section, open) {
+  section.dataset.open = open ? 'true' : 'false';
+  section.querySelector('.nav-group-toggle').setAttribute('aria-expanded', open ? 'true' : 'false');
+  section.querySelector('.nav-group-items').hidden = !open;
+
+  const remembered = openGroups() || new Set();
+  if (open) remembered.add(section.dataset.group);
+  else remembered.delete(section.dataset.group);
+  rememberGroups(remembered);
 }
 
 async function show(id) {
@@ -90,15 +151,56 @@ function keepLive(screen) {
   redrawOn(unwatched, content(), () => screen.render(content(), { quiet: true }));
 }
 
+const navButton = screen => el('button', {
+  type: 'button',
+  class: 'nav-item',
+  dataset: { screen: screen.id },
+  onclick: () => { location.hash = `#${screen.id}`; }
+}, [el('span', { class: 'nav-icon', text: screen.icon }), el('span', { text: screen.label })]);
+
 function buildNav() {
   const host = clear(nav());
-  for (const screen of available()) {
-    host.append(el('button', {
-      type: 'button',
-      class: 'nav-item',
-      dataset: { screen: screen.id },
-      onclick: () => { location.hash = `#${screen.id}`; }
-    }, [el('span', { class: 'nav-icon', text: screen.icon }), el('span', { text: screen.label })]));
+  const allowed = available();
+  const byId = new Map(allowed.map(screen => [screen.id, screen]));
+  const remembered = openGroups();
+  const current = location.hash.slice(1) || 'overview';
+  const grouped = new Set();
+
+  // Screens outside every section — Overview, and anything added later that
+  // nobody has filed yet — stay at the top rather than disappearing.
+  for (const group of NAV_GROUPS) for (const id of group.screens) grouped.add(id);
+  for (const screen of allowed) {
+    if (!grouped.has(screen.id)) host.append(navButton(screen));
+  }
+
+  for (const group of NAV_GROUPS) {
+    const screens = group.screens.map(id => byId.get(id)).filter(Boolean);
+    // A section whose every screen is hidden by this role's permissions is
+    // not an empty heading: it is not there at all.
+    if (!screens.length) continue;
+
+    const items = el('div', { class: 'nav-group-items', id: `nav-group-${group.id}` },
+      screens.map(navButton));
+
+    const toggle = el('button', {
+      type: 'button', class: 'nav-group-toggle', 'aria-expanded': 'false',
+      'aria-controls': items.id
+    }, [
+      el('span', { class: 'nav-icon nav-chevron', text: '›', 'aria-hidden': 'true' }),
+      el('span', { class: 'nav-group-label', text: group.label }),
+      el('span', { class: 'nav-group-count muted', text: String(screens.length) })
+    ]);
+
+    const section = el('div', { class: 'nav-group', dataset: { group: group.id, open: 'false' } },
+      [toggle, items]);
+    toggle.addEventListener('click', () => toggleGroup(section, section.dataset.open !== 'true'));
+    host.append(section);
+
+    // First visit opens everything, so nothing is hidden from someone who
+    // does not yet know the sections exist. After that their own choice
+    // stands — except for the section holding the screen they are on.
+    const open = remembered ? remembered.has(group.id) : true;
+    toggleGroup(section, open || group.screens.includes(current));
   }
 }
 
