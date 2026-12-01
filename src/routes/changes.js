@@ -22,6 +22,7 @@ const express = require('express');
 const { adminClient } = require('../lib/supabase');
 const { asyncRoute, unwrap } = require('../lib/http');
 const { requireAuth } = require('../middleware/auth');
+const { maybeCloseDuePayroll } = require('../lib/autorun');
 
 const router = express.Router();
 
@@ -61,6 +62,12 @@ router.get('/changes', requireAuth, asyncRoute(async (req, res) => {
   res.set('Cache-Control', 'no-store');
   const admin = adminClient();
   const since = parseCursor(req.query.cursor);
+
+  // The heartbeat that keeps the screens live is also what lets payroll
+  // close itself off: see src/lib/autorun.js. Almost every poll skips this
+  // without a query, and a poll that cannot run it is still a good poll, so
+  // the answer below never waits on it and never fails because of it.
+  maybeCloseDuePayroll();
 
   if (!since) {
     const now = await latest(admin);

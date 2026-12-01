@@ -10,12 +10,6 @@
       "maxDuration": 15
     }
   },
-  "crons": [
-    {
-      "path": "/api/scheduled/payroll",
-      "schedule": "0 18 * * *"
-    }
-  ],
   "redirects": [
     {
       "source": "/",

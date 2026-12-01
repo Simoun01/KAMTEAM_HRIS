@@ -15,6 +15,7 @@ const { asyncRoute, unwrap } = require('../lib/http');
 const { HttpError } = require('../lib/errors');
 const { recordAudit } = require('../lib/audit');
 const { toCsv } = require('../lib/csv');
+const { adminClient } = require('../lib/supabase');
 
 const router = express.Router();
 
@@ -215,6 +216,29 @@ payroll.post('/generate', writeLimiter, requireAuth, requirePermission('payroll'
     // session that called it, so it is not repeated here.
     res.json({ data });
   }));
+
+/**
+ * When payroll last looked at itself, and what it found.
+ *
+ * Automatic generation has no scheduler to watch, so this is how someone
+ * confirms it is alive: Settings shows the last check and the last period
+ * it actually produced.
+ */
+payroll.get('/automation', requireAuth, requirePermission('payroll', 'read'), asyncRoute(async (req, res) => {
+  // job_runs is readable by the service role only; the caller gets the
+  // three facts that answer "is it working?", not the row.
+  const { data } = await adminClient()
+    .from('job_runs').select('last_checked_at, last_ran_at, last_result')
+    .eq('name', 'payroll_autorun').maybeSingle();
+  res.set('Cache-Control', 'no-store');
+  res.json({
+    data: {
+      last_checked_at: data?.last_checked_at || null,
+      last_ran_at: data?.last_ran_at || null,
+      last_result: data?.last_result || null
+    }
+  });
+}));
 
 router.use('/payroll', payroll);
 

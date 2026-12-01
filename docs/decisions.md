@@ -306,9 +306,38 @@ to the service role alone — a signed-in user cannot reach it and so cannot
 generate payroll without the permission the manual route checks. The shared
 body in the `app` schema is granted to nobody.
 
-**Impact:** A daily Vercel cron calls `/api/scheduled/payroll` with
-`CRON_SECRET` as a bearer token, compared in constant time; with no secret
-configured the route refuses everyone, so the job cannot run half-configured.
-Most days the database answers "not due yet" and writes nothing. Automatic
-generation is off until someone turns it on, and it only ever creates Draft
-rows — releasing and paying stay manual.
+**Impact:** Automatic generation is off until someone turns it on, and it
+only ever creates Draft rows — releasing and paying stay manual. How it is
+triggered is the subject of the next entry.
+
+## 2026-12-02 — Payroll triggers on the application's own traffic
+
+**Reason:** The first cut of automatic generation waited on a Vercel cron
+carrying a shared secret. That is a second system to configure, a secret to
+keep, and a job that stops silently if either drifts — and it produces the
+rows at two in the morning, when nobody is there to look at them.
+
+**Decision:** Drop the scheduler. Every HR tab already asks `/api/changes`
+what has moved every few seconds to keep the screens live, and that heartbeat
+is the trigger: `maybeCloseDuePayroll()` rides on the poll, and a period that
+has finished is closed off by the next poll from anybody. The rows appear on
+the screen of whoever is looking.
+
+Three guards keep it free. The process will not ask more than once a minute,
+so almost every poll skips it without a query. The database keeps a marker
+row in `job_runs` and returns at once if the question was asked inside the
+interval — which is what actually decides, because a serverless deployment
+has many processes and none can see the others' timers. And a
+transaction-level advisory lock means that of a hundred simultaneous polls,
+one does the work and the rest step over it.
+
+The poll does not await the check and the check never throws, so a slow or
+failing database cannot slow a screen or fail a request.
+
+**Impact:** Nothing to schedule, no secret, and no cron entry. If nobody
+opens the system for a week then nothing is generated for a week, and the
+whole backlog is closed off the moment somebody signs in: what decides is
+whether the rows exist, not whether a particular minute was observed, so a
+period cannot be skipped. Because there is no scheduler to inspect, Settings
+shows when the check last ran and when it last produced a period — that is
+how a quiet automation is told from a broken one.

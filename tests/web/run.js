@@ -504,9 +504,9 @@ test('routes', 'changing your own password re-checks the old one first', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Scheduled payroll
+// Payroll that closes itself off
 // ---------------------------------------------------------------------------
-const scheduled = require(path.join(ROOT, 'src/routes/scheduled'));
+const autorun = require(path.join(ROOT, 'src/lib/autorun'));
 
 test('payroll', 'an employee may be tagged with how often they are paid', () => {
   const schemas = require(path.join(ROOT, 'src/lib/schemas'));
@@ -520,7 +520,6 @@ test('payroll', 'an employee may be tagged with how often they are paid', () => 
   assert.throws(() => schemas.employee.parse({ ...base, pay_frequency: 'Fortnightly' }),
     'only the cadences the database knows may be stored');
 
-  // The generate call may name one cadence, or leave it out for everyone.
   const period = { from: '2026-12-01', to: '2026-12-07' };
   assert.strictEqual(schemas.payrollGenerate.parse(period).cadence, undefined);
   assert.strictEqual(schemas.payrollGenerate.parse({ ...period, cadence: 'monthly' }).cadence, 'monthly');
@@ -529,51 +528,38 @@ test('payroll', 'an employee may be tagged with how often they are paid', () => 
     'a period may not end before it starts');
 });
 
-test('payroll', 'the scheduler token is compared without leaking its length', () => {
-  assert.strictEqual(scheduled.tokenMatches('abc', 'abc'), true);
-  assert.strictEqual(scheduled.tokenMatches('abc', 'abd'), false);
-  assert.strictEqual(scheduled.tokenMatches('ab', 'abc'), false, 'a prefix is not a match');
-  for (const empty of ['', null, undefined]) {
-    assert.strictEqual(scheduled.tokenMatches(empty, 'abc'), false);
-    assert.strictEqual(scheduled.tokenMatches('abc', empty), false);
-    assert.strictEqual(scheduled.tokenMatches(empty, empty), false,
-      'no secret configured must never match an empty request');
-  }
+test('payroll', 'the check rides on traffic, and skips almost all of it', async () => {
+  // Called on every live poll, so the cost of the calls in between has to be
+  // nothing: the second call must not reach the database at all.
+  assert.ok(autorun.ASK_EVERY_MS >= 30000,
+    'asking more often than every half minute would put load on a heartbeat');
+  assert.ok(autorun.CHECK_EVERY_MINUTES >= 1,
+    'the database-side interval is what actually decides, and must be set');
+
+  const first = autorun.maybeCloseDuePayroll();
+  const second = autorun.maybeCloseDuePayroll();
+  assert.strictEqual(await second, null, 'a call inside the interval must do nothing');
+  await first;   // never rejects, whatever the database says
 });
 
-test('payroll', 'a scheduled job is refused without the scheduler secret', async () => {
-  const response = await call('GET', '/api/scheduled/payroll');
-  assert.ok([401, 503].includes(response.status),
-    `expected the job to be refused, got ${response.status}`);
-  const body = await response.json();
-  assert.ok(body.error, 'the refusal should say why');
-  assert.ok(!body.data, 'nothing may be generated without the secret');
+test('payroll', 'a failed check never fails the request it rode in on', () => {
+  const source = fs.readFileSync(path.join(ROOT, 'src', 'lib', 'autorun.js'), 'utf8');
+  assert.match(source, /\.catch\(/, 'the check must swallow its own failures');
+
+  const changes = fs.readFileSync(path.join(ROOT, 'src', 'routes', 'changes.js'), 'utf8');
+  assert.match(changes, /maybeCloseDuePayroll\(\);/,
+    'the live poll should start the check');
+  assert.ok(!/await maybeCloseDuePayroll/.test(changes),
+    'the poll must not wait for it: a slow check would slow every screen');
 });
 
-test('payroll', 'the scheduled job authenticates itself and nothing else does', () => {
-  const source = fs.readFileSync(path.join(ROOT, 'src', 'routes', 'scheduled.js'), 'utf8');
-  assert.match(source, /timingSafeEqual/, 'the token must be compared in constant time');
-  assert.match(source, /config\.cronSecret/, 'the secret must come from the environment');
-  assert.ok(source.includes('run_scheduled_payroll'),
-    'the job should call the database function, not reimplement the rules');
-  assert.ok(!/requireAuth/.test(source),
-    'a cron request carries no session, so it must not be behind requireAuth');
-
-  const server = fs.readFileSync(path.join(ROOT, 'src', 'server.js'), 'utf8');
-  const mount = server.indexOf("app.use('/api/scheduled'");
-  const confine = server.indexOf("app.use('/api', blockEmployeeFromAdminApi)");
-  assert.ok(mount > 0, 'the scheduled routes are not mounted');
-  assert.ok(mount < confine, 'the sessionless job must be mounted before the Employee confinement');
-});
-
-test('payroll', 'a daily cron closes off a finished period', () => {
+test('payroll', 'nothing is scheduled outside the application any more', () => {
   const config = JSON.parse(fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8'));
-  const job = (config.crons || []).find(entry => entry.path === '/api/scheduled/payroll');
-  assert.ok(job, 'nothing is scheduled to generate payroll');
-  assert.match(job.schedule, /^\S+ \S+ \S+ \S+ \S+$/, 'the schedule should be a cron expression');
-  // Once a day. The database decides whether a period is due, so a more
-  // frequent schedule would buy nothing and cost an invocation each time.
-  assert.ok(job.schedule.startsWith('0 '), 'the job should run on the hour');
+  assert.ok(!config.crons, "generation rides on the application's own traffic, not on a cron");
+  assert.ok(!fs.existsSync(path.join(ROOT, 'src', 'routes', 'scheduled.js')),
+    'the scheduled route should be gone with the scheduler');
+  const env = fs.readFileSync(path.join(ROOT, '.env.example'), 'utf8');
+  assert.ok(!env.includes('CRON_SECRET'), 'a secret nothing uses must not be left in the example');
 });
 
 // ---------------------------------------------------------------------------
@@ -842,24 +828,50 @@ test('migrations', 'payroll may be generated only with permission to write it', 
   assert.match(sql, /revoke all on function app\.generate_payroll_rows\(date, date, text, text\)\s+from public, anon, authenticated/);
 });
 
-test('migrations', 'the scheduled run is reachable only by the service role', () => {
-  assert.match(sql, /revoke all on function public\.run_scheduled_payroll\(date\) from public, anon, authenticated/,
-    'a signed-in user must not be able to generate payroll without the permission');
-  assert.match(sql, /grant execute on function public\.run_scheduled_payroll\(date\) to service_role/);
-  const fn = sql.slice(sql.indexOf('create or replace function public.run_scheduled_payroll'));
-  const body = fn.slice(0, fn.indexOf('revoke all on function public.run_scheduled_payroll'));
-  assert.match(body, /auto_generate/, 'the schedule must be switchable off');
+test('migrations', 'generating by itself is reachable only by the service role', () => {
+  // The server calls it on the application's behalf. A signed-in user must
+  // not reach it, or they would generate payroll without the permission
+  // public.generate_payroll insists on.
+  assert.match(sql, /revoke all on function public\.payroll_autorun\(int\) from public, anon, authenticated/);
+  assert.match(sql, /grant execute on function public\.payroll_autorun\(int\) to service_role/);
+  assert.match(sql, /revoke all on function app\.close_due_payroll\(date\) from public, anon, authenticated/,
+    'the body that does the work must not be callable directly');
+  // One way for payroll to generate itself, not two with different ideas of
+  // when: the outside scheduler it replaced is dropped.
+  assert.match(sql, /drop function if exists public\.run_scheduled_payroll\(date\)/);
+});
+
+test('migrations', 'the automatic run can be switched off and never repeats a period', () => {
+  const fn = sql.slice(sql.indexOf('create or replace function app.close_due_payroll'));
+  const body = fn.slice(0, fn.indexOf('revoke all on function app.close_due_payroll'));
+  assert.match(body, /auto_generate/, 'automatic generation must be switchable off');
   assert.match(body, /already generated/, 'a period that exists must not be built twice');
   assert.match(body, /not due yet/, 'an unfinished period must not be generated');
 });
 
+test('migrations', 'a heartbeat check is cheap, and only one runs at a time', () => {
+  const fn = sql.slice(sql.indexOf('create or replace function public.payroll_autorun'));
+  const body = fn.slice(0, fn.indexOf('revoke all on function public.payroll_autorun'));
+  assert.match(body, /checked recently/,
+    'asking inside the interval must return without looking at payroll');
+  assert.match(body, /pg_try_advisory_xact_lock/,
+    'simultaneous callers must not all do the work');
+  // Taken before the lock and again under it: a caller that waited may have
+  // had the work done for it in the meantime.
+  assert.ok(body.split('last_checked_at into checked').length - 1 >= 2,
+    'the marker must be re-read under the lock');
+  assert.match(sql, /create table if not exists job_runs/);
+  assert.match(sql, /alter table job_runs enable row level security/,
+    "the marker table belongs to the service role, not to a signed-in user");
+});
+
 test('migrations', 'every cadence produces a period, and a fortnight does not drift', () => {
-  const fn = sql.slice(sql.indexOf('create or replace function public.payroll_period'));
-  const body = fn.slice(0, fn.indexOf('grant execute on function public.payroll_period'));
+  const fn = sql.slice(sql.lastIndexOf('create or replace function public.payroll_period_for'));
+  const body = fn.slice(0, fn.indexOf('grant execute on function public.payroll_period_for'));
   for (const cadence of ['monthly', 'biweekly']) {
     assert.ok(body.includes(`'${cadence}'`), `the ${cadence} cadence is not handled`);
   }
-  assert.match(body, /floor\(\(p_on - anchor\)::numeric \/ 14\)/,
+  assert.match(body, /floor\(\(on_date - anchor\)::numeric \/ 14\)/,
     'a fortnight must be counted from the anchor by floor division, or it drifts before it');
   assert.match(sql, /'cadence', 'weekly'/, 'a default cadence must be seeded');
 });
@@ -881,9 +893,9 @@ test('migrations', 'a generation run pays only the people on that cadence', () =
     'omitting the cadence should still cover everyone, for a one-off range');
 });
 
-test('migrations', 'the scheduled run closes every cadence in use, separately', () => {
-  const fn = sql.slice(sql.lastIndexOf('create or replace function public.run_scheduled_payroll'));
-  const body = fn.slice(0, fn.indexOf('revoke all on function public.run_scheduled_payroll'));
+test('migrations', 'the automatic run closes every cadence in use, separately', () => {
+  const fn = sql.slice(sql.indexOf('create or replace function app.close_due_payroll'));
+  const body = fn.slice(0, fn.indexOf('revoke all on function app.close_due_payroll'));
   assert.match(body, /foreach cadence in array array\['weekly', 'biweekly', 'monthly'\]/,
     'each cadence has its own period and must be considered on its own');
   assert.match(body, /from public\.employees[\s\S]{0,160}pay_frequency = \(initcap\(cadence\)\)/,

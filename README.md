@@ -338,7 +338,6 @@ Project Settings → Environment Variables, for Production *and* Preview:
 | `SUPABASE_SERVICE_ROLE_KEY` | same page. **Secret** — it bypasses every policy |
 | `SUPABASE_JWT_SECRET` | same page. Optional, and worth setting |
 | `APP_URL` | your production URL, e.g. `https://hris.yourcompany.com` |
-| `CRON_SECRET` | any long random string. Vercel sends it to the scheduled payroll job; without it that job refuses to run |
 
 `SECURE_COOKIES` and `TRUST_PROXY` do not need setting: the app detects
 Vercel and turns both on by itself, preview deployments included.

@@ -253,6 +253,14 @@ export async function settingsScreen(container, { quiet = false } = {}) {
     })) : null;
 
     // --------------------------- payroll schedule ---------------------------
+    // There is no scheduler to look at, so the card says when the system
+    // last checked and when it last actually produced a period. That is how
+    // someone tells a quiet automation from a broken one.
+    let automation = null;
+    if (can('payroll')) {
+      try { ({ data: automation } = await api.get('/api/payroll/automation')); } catch { /* shown as unknown */ }
+    }
+
     const payroll = settings.payroll || {};
     const cadence = payroll.cadence || 'weekly';
     const CADENCE_LABEL = { weekly: 'Weekly', biweekly: 'Every two weeks', monthly: 'Monthly' };
@@ -306,13 +314,15 @@ export async function settingsScreen(container, { quiet = false } = {}) {
 
     const payrollCard = card('Payroll schedule',
       auto
-        ? 'Every cadence in use is closed off on its own schedule, as Draft rows. Nothing is released or paid without someone doing it.'
-        : 'Periods are generated when someone presses Generate payroll. Switch automatic generation on below to have each finished period built for you.',
+        ? 'A finished period is closed off by itself while the system is in use — there is nothing to schedule and nothing to switch on each time. Each cadence is closed on its own, as Draft rows; nothing is released or paid without someone doing it.'
+        : 'Periods are generated when someone presses Generate payroll. Switch automatic generation on below and each finished period is built for you the next time anyone is using the system.',
       el('div', { class: 'stat-grid' }, [
         stat('Default pay period', CADENCE_LABEL[cadence] || cadence),
         stat('Week ends on', cadence === 'monthly' ? 'End of month' : DAYS[endsOn]),
         stat('Generated after', `${grace} day${grace === 1 ? '' : 's'}`),
-        stat('Automatic', auto ? 'On' : 'Off')
+        stat('Automatic', auto ? 'On' : 'Off'),
+        stat('Last checked', automation?.last_checked_at ? fmt.dateTime(automation.last_checked_at) : 'Not yet'),
+        stat('Last generated', automation?.last_ran_at ? fmt.dateTime(automation.last_ran_at) : 'Nothing yet')
       ]), payrollTools);
 
     const securitySettings = settings.security || {};

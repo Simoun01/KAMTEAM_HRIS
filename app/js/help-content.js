@@ -171,7 +171,7 @@ const TOPICS = [
     ],
     notes: [
       'Each employee is tagged on their own record with how often they are paid — weekly, every two weeks, or monthly. A generation run pays only the people on the cadence you choose, so weekly and monthly staff can sit in the same payroll without colliding.',
-      'Payroll can also generate itself. In Settings → Payroll schedule, switch "Generate each period automatically" on and every cadence in use is closed off a day or so after its period ends. It only ever creates Draft rows — nothing is released or paid without someone doing it.',
+      'Payroll can also generate itself. In Settings → Payroll schedule, switch "Generate each period automatically" on, and a finished period is closed off while someone is using the system — there is nothing to schedule and nothing to remember. It only ever creates Draft rows, so nothing is released or paid without someone doing it.',
       'For a person on a fixed amount, the last amount they were paid is carried forward into the new row, so the usual case needs no typing.',
       'You cannot type a net pay figure. If an amount looks wrong, the cause is the hours, the category or the rate version — not the row.',
       'A released payslip keeps the figures it was released with, even if something is recalculated later.'
@@ -354,6 +354,7 @@ const TOPICS = [
     notes: [
       'The payroll schedule sets the DEFAULT pay period a new employee is given. An individual is changed on their own record, under "Paid", so one company can pay some people weekly and others monthly.',
       'With automatic generation switched on, each cadence is closed off on its own: a week ends for the weekly staff while the monthly people are still mid-period. It creates Draft rows only — nothing is released or paid without someone doing it.',
+      'The generation happens while the system is being used, not on a timer at night. If nobody opens it for a week, nothing is generated for that week and the whole backlog is closed off the moment someone signs in — no period is ever skipped. "Last checked" and "Last generated" on this card show it working.',
       'Resetting a module cannot be undone. It is there for clearing test data before real records go in, and for almost nothing else.'
     ]
   }
