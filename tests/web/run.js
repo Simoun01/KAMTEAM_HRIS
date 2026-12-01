@@ -607,6 +607,30 @@ test('migrations', 'every definer function pins an empty search path', () => {
   }
 });
 
+test('migrations', 'failed sign-in counters can be reset safely', () => {
+  assert.match(sql, /create or replace function public\.reset_login_attempts\(/);
+  assert.match(sql, /delete from public\.login_attempts a\s+where not a\.succeeded/);
+  // text, not citext: the signature must not depend on where Supabase put
+  // the citext extension, and the old overload has to go or the call is
+  // ambiguous.
+  assert.match(sql, /revoke execute on function public\.reset_login_attempts\(text, inet\) from public, anon, authenticated/);
+  assert.match(sql, /grant\s+execute on function public\.reset_login_attempts\(text, inet\) to service_role/);
+  assert.match(sql, /drop function if exists public\.reset_login_attempts\(citext, inet\)/);
+  for (const account of ['siedel1', 'siedel', 'michael', 'faith']) {
+    assert.ok(seedSql.includes(`select public.reset_login_attempts('${account}')`),
+      `the seed leaves ${account} locked out`);
+  }
+});
+
+test('migrations', 'a successful sign-in clears the failures before it', () => {
+  // The lockout is checked before the password is, so a count that outlives
+  // a successful sign-in can lock out someone who demonstrably knows it.
+  const fn = sql.slice(sql.lastIndexOf('create or replace function public.record_login_attempt'));
+  const onSuccess = fn.slice(fn.indexOf('if p_success then'), fn.indexOf('return;'));
+  assert.match(onSuccess, /delete from public\.login_attempts a/,
+    'a successful sign-in must retire the failed attempts for that account');
+});
+
 test('migrations', 'the access-token hook is reachable only by the auth service', () => {
   assert.match(sql, /grant execute on function public\.custom_access_token_hook\(jsonb\) to supabase_auth_admin/);
   assert.match(sql, /revoke execute on function public\.custom_access_token_hook\(jsonb\) from authenticated, anon, public/);
