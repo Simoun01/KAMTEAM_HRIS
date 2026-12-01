@@ -18,7 +18,15 @@ const router = express.Router();
 router.use(requireAuth);
 
 const PROFILE_FIELDS =
-  'id, email, full_name, role, status, employee_id, must_change_password, password_changed_at, last_login_at, created_at';
+  'id, username, email, full_name, role, status, employee_id, must_change_password, password_changed_at, last_login_at, created_at';
+
+/** The username is what gets typed at sign-in, so a clash has to be caught. */
+async function assertUsernameFree(username, exceptId = null) {
+  let query = adminClient().from('profiles').select('id').eq('username', username);
+  if (exceptId) query = query.neq('id', exceptId);
+  const taken = unwrap(await query.maybeSingle(), 'Could not check existing usernames');
+  if (taken) throw new HttpError(409, `The username "${username}" is already taken`);
+}
 
 /** Ends every live session for an account, here and at Supabase. */
 async function revokeAllSessions(userId) {
@@ -58,9 +66,13 @@ router.get('/sessions', requirePermission('accounts', 'read'), asyncRoute(async 
 
 router.post('/', writeLimiter, requirePermission('accounts', 'write'),
   validateBody(schemas.account), asyncRoute(async (req, res) => {
-    const { email, full_name: fullName, role, password, employee_id: employeeId, must_change_password: mustChange } = req.body;
+    const {
+      username, email, full_name: fullName, role, password,
+      employee_id: employeeId, must_change_password: mustChange
+    } = req.body;
     const admin = adminClient();
 
+    await assertUsernameFree(username);
     const existing = unwrap(
       await admin.from('profiles').select('id').eq('email', email).maybeSingle(),
       'Could not check existing accounts'
@@ -85,7 +97,7 @@ router.post('/', writeLimiter, requirePermission('accounts', 'write'),
     // email_confirm: this is an HR-provisioned account, not a self sign-up.
     const created = await admin.auth.admin.createUser({
       email, password, email_confirm: true,
-      app_metadata: { hris_role: role, provisioned_by: req.auth.email },
+      app_metadata: { hris_role: role, username, provisioned_by: req.auth.email },
       user_metadata: { full_name: fullName }
     });
     if (created.error) throw new HttpError(400, `Could not create the sign-in: ${created.error.message}`);
@@ -94,12 +106,12 @@ router.post('/', writeLimiter, requirePermission('accounts', 'write'),
     try {
       const profile = unwrap(
         await admin.from('profiles').insert({
-          id: userId, email, full_name: fullName, role,
+          id: userId, username, email, full_name: fullName, role,
           employee_id: employeeId || null, status: 'Active', must_change_password: mustChange
         }).select(PROFILE_FIELDS).single(),
         'Could not create the profile'
       );
-      await recordAudit(req, 'ACCOUNT_CREATED', { module: 'accounts', recordId: userId, details: `${email} as ${role}` });
+      await recordAudit(req, 'ACCOUNT_CREATED', { module: 'accounts', recordId: userId, details: `${username} (${email}) as ${role}` });
       res.status(201).json({ data: profile });
     } catch (error) {
       // Never leave a sign-in without a profile: it would be an account that
@@ -125,6 +137,9 @@ router.put('/:id', writeLimiter, requirePermission('accounts', 'write'), require
       'Could not load that account'
     );
     if (!before) throw new HttpError(404, 'Account not found');
+    if (req.body.username && req.body.username !== before.username) {
+      await assertUsernameFree(req.body.username, req.params.id);
+    }
 
     const nextRole = req.body.role || before.role;
     const nextEmployee = req.body.employee_id !== undefined ? req.body.employee_id : before.employee_id;

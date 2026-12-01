@@ -47,6 +47,24 @@ function validate(password) {
   return problems;
 }
 
+/**
+ * The name this account will sign in with. Derived from the address, since
+ * the script is given one, and made unique if it is already taken.
+ */
+async function freeUsername(admin, email) {
+  let base = email.split('@')[0].toLowerCase().replace(/[^a-z0-9._-]/g, '');
+  if (!/^[a-z0-9]/.test(base)) base = `user${base}`;
+  while (base.length < 3) base += '0';
+  base = base.slice(0, 40);
+
+  for (let suffix = 1; suffix <= 50; suffix += 1) {
+    const candidate = suffix === 1 ? base : `${base.slice(0, 38)}${suffix}`;
+    const { data } = await admin.from('profiles').select('id').eq('username', candidate).maybeSingle();
+    if (!data) return candidate;
+  }
+  throw new Error(`Could not find a free username based on ${base}`);
+}
+
 async function main() {
   const email = (process.argv[2] || config.bootstrap.adminEmail || '').trim().toLowerCase();
   const givenPassword = process.argv[3] || config.bootstrap.adminPassword || '';
@@ -66,7 +84,7 @@ async function main() {
   const admin = adminClient();
 
   const { data: existing, error: lookupError } = await admin
-    .from('profiles').select('id, email, role, status').eq('email', email).maybeSingle();
+    .from('profiles').select('id, username, email, role, status').eq('email', email).maybeSingle();
   if (lookupError) {
     console.error('Could not reach the database:', lookupError.message);
     console.error('Check SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY, and that the migrations have been applied.');
@@ -94,13 +112,17 @@ async function main() {
     await admin.auth.admin.updateUserById(existing.id, {
       app_metadata: { hris_role: 'HR Administrator', account_status: 'Active' }
     }).catch(() => {});
-    console.log(`${email} is an active HR Administrator.`);
+    console.log(`${email} is an active HR Administrator. It signs in as ${existing.username}.`);
     return;
   }
 
+  // Reserved before the sign-in is made, so the profile insert cannot fail
+  // on a name another account already holds.
+  const username = await freeUsername(admin, email);
+
   const created = await admin.auth.admin.createUser({
     email, password, email_confirm: true,
-    app_metadata: { hris_role: 'HR Administrator', account_status: 'Active', provisioned_by: 'bootstrap' },
+    app_metadata: { hris_role: 'HR Administrator', account_status: 'Active', username, provisioned_by: 'bootstrap' },
     user_metadata: { full_name: name }
   });
   if (created.error) {
@@ -110,7 +132,7 @@ async function main() {
 
   const { error: profileError } = await admin.from('profiles').insert({
     id: created.data.user.id,
-    email, full_name: name, role: 'HR Administrator', status: 'Active',
+    username, email, full_name: name, role: 'HR Administrator', status: 'Active',
     must_change_password: !givenPassword
   });
   if (profileError) {
@@ -125,6 +147,7 @@ async function main() {
   }).catch(() => {});
 
   console.log('\nHR Administrator created.');
+  console.log(`  username  ${username}`);
   console.log(`  email     ${email}`);
   if (givenPassword) {
     console.log('  password  (the one you supplied)');

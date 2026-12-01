@@ -6,14 +6,17 @@
 --   supabase db reset                 (applies the migrations, then this)
 --   Supabase dashboard -> SQL editor  (paste and run)
 --
--- It creates three sign-ins:
+-- It creates three sign-ins. Sign in with the USERNAME, not the email
+-- address: the address stays on the profile so HR can reach the person,
+-- and it is what Supabase Auth holds the password against, but the form
+-- asks for the username.
 --
---   siedel@kamteam.ph            Siedel Cabrales
---                                systemadmin -> HR Administrator
---   michael@kamteam.ph           Michael
---                                systemadmin -> HR Administrator
---   darlene.buates@kamteam.ph    Darlene Buates
---                                HRIS        -> HR Manager
+--   siedel           siedel@kamteam.ph            Siedel Cabrales
+--                    systemadmin -> HR Administrator
+--   michael          michael@kamteam.ph           Michael
+--                    systemadmin -> HR Administrator
+--   darlene          darlene.buates@kamteam.ph    Darlene Buates
+--                    HRIS        -> HR Manager
 --
 -- The role on the right is what role_permissions and every policy in
 -- migration 0002 enforce; the label on the left is the job title it was
@@ -44,10 +47,10 @@ declare
 begin
   for account in
     select * from (values
-      ('siedel@kamteam.ph',          'Siedel Cabrales', 'systemadmin', 'HR Administrator'),
-      ('michael@kamteam.ph',         'Michael',         'systemadmin', 'HR Administrator'),
-      ('darlene.buates@kamteam.ph',  'Darlene Buates',  'HRIS',        'HR Manager')
-    ) as t(email, full_name, usertype, role)
+      ('siedel',  'siedel@kamteam.ph',          'Siedel Cabrales', 'systemadmin', 'HR Administrator'),
+      ('michael', 'michael@kamteam.ph',         'Michael',         'systemadmin', 'HR Administrator'),
+      ('darlene', 'darlene.buates@kamteam.ph',  'Darlene Buates',  'HRIS',        'HR Manager')
+    ) as t(username, email, full_name, usertype, role)
   loop
     select id into existing_id from auth.users u where u.email = account.email;
 
@@ -68,7 +71,8 @@ begin
           'providers', jsonb_build_array('email'),
           'hris_role', account.role,
           'account_status', 'Active',
-          'usertype', account.usertype
+          'usertype', account.usertype,
+          'username', account.username
         ),
         jsonb_build_object('full_name', account.full_name),
         '', '', '', ''
@@ -97,7 +101,8 @@ begin
         raw_app_meta_data = coalesce(u.raw_app_meta_data, '{}'::jsonb) || jsonb_build_object(
           'hris_role', account.role,
           'account_status', 'Active',
-          'usertype', account.usertype
+          'usertype', account.usertype,
+          'username', account.username
         ),
         raw_user_meta_data = coalesce(u.raw_user_meta_data, '{}'::jsonb)
           || jsonb_build_object('full_name', account.full_name),
@@ -105,14 +110,20 @@ begin
       where u.id = user_id;
 
       -- The password changed, so sessions opened with the old one must go.
-      delete from auth.refresh_tokens where user_id = existing_id::text;
+      delete from auth.refresh_tokens rt where rt.user_id = existing_id::text;
       update public.user_sessions set revoked_at = now()
        where user_sessions.user_id = existing_id and revoked_at is null;
     end if;
 
-    insert into public.profiles (id, email, full_name, role, status, must_change_password, password_changed_at)
-    values (user_id, account.email, account.full_name, account.role::app_role, 'Active', false, now())
+    -- A username already held by another account would fail the unique
+    -- index, so it is released first: this seed owns these three names.
+    update public.profiles p set username = left('old.' || p.id::text, 40)
+     where p.username = account.username and p.id <> user_id;
+
+    insert into public.profiles (id, username, email, full_name, role, status, must_change_password, password_changed_at)
+    values (user_id, account.username, account.email, account.full_name, account.role::app_role, 'Active', false, now())
     on conflict (id) do update set
+      username = excluded.username,
       email = excluded.email,
       full_name = excluded.full_name,
       role = excluded.role,
@@ -218,6 +229,6 @@ declare account_count int; employee_count int;
 begin
   select count(*) into account_count from public.profiles;
   select count(*) into employee_count from public.employees where archived_at is null;
-  raise notice 'Seed complete: % account(s), % employee record(s). Sign in at /login.',
+  raise notice 'Seed complete: % account(s), % employee record(s). Sign in at /login with a username.',
     account_count, employee_count;
 end $$;

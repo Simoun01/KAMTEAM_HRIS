@@ -100,11 +100,16 @@ npm start                  # http://localhost:8080, serving dist/
 seed is all it takes — in the dashboard's SQL editor, or `supabase db reset`
 locally. Three accounts: two administrators and one HR manager.
 
-| Sign in with | Name | Usertype | Role the database enforces |
-|---|---|---|---|
-| `siedel@kamteam.ph` | Siedel Cabrales | systemadmin | HR Administrator |
-| `michael@kamteam.ph` | Michael | systemadmin | HR Administrator |
-| `darlene.buates@kamteam.ph` | Darlene Buates | HRIS | HR Manager |
+| Username | Email on file | Name | Usertype | Role the database enforces |
+|---|---|---|---|---|
+| `siedel` | siedel@kamteam.ph | Siedel Cabrales | systemadmin | HR Administrator |
+| `michael` | michael@kamteam.ph | Michael | systemadmin | HR Administrator |
+| `darlene` | darlene.buates@kamteam.ph | Darlene Buates | HRIS | HR Manager |
+
+Sign-in asks for the **username**, not the email address. The address stays on
+the profile — it is how HR reaches the person, and Supabase Auth still holds
+the password against it — but the form never asks for it: the server looks the
+username up and signs in with the address behind it.
 
 All three share one starting password, set at the top of the accounts block in
 `seed.sql`. Re-running the seed is safe: an existing account has its password,

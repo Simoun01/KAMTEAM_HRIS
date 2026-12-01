@@ -31,18 +31,21 @@ const dryRun = process.argv.includes('--dry-run');
  */
 const ACCOUNTS = [
   {
+    username: 'siedel',
     email: 'siedel@kamteam.ph',
     full_name: 'Siedel Cabrales',
     usertype: 'systemadmin',
     role: 'HR Administrator'
   },
   {
+    username: 'michael',
     email: 'michael@kamteam.ph',
     full_name: 'Michael',
     usertype: 'systemadmin',
     role: 'HR Administrator'
   },
   {
+    username: 'darlene',
     email: 'darlene.buates@kamteam.ph',
     full_name: 'Darlene Buates',
     usertype: 'HRIS',
@@ -81,6 +84,7 @@ async function provision(account) {
     hris_role: account.role,
     account_status: 'Active',
     usertype: account.usertype,
+    username: account.username,
     provisioned_by: 'scripts/seed-accounts.js'
   };
 
@@ -117,6 +121,7 @@ async function provision(account) {
 
   const profile = {
     id: userId,
+    username: account.username,
     email,
     full_name: account.full_name,
     role: account.role,
@@ -125,6 +130,11 @@ async function provision(account) {
     must_change_password: forceChange,
     password_changed_at: forceChange ? null : new Date().toISOString()
   };
+  // The username is unique, so a name held by some other account is moved
+  // aside first rather than failing the upsert.
+  await admin.from('profiles').update({ username: `old.${userId}`.slice(0, 40) })
+    .eq('username', account.username).neq('id', userId);
+
   const { error: profileError } = await admin.from('profiles').upsert(profile, { onConflict: 'id' });
   if (profileError) {
     // Never leave a sign-in without a profile: it would authenticate and then
@@ -167,7 +177,7 @@ async function main() {
     try {
       const result = await provision(account);
       results.push({ ...account, ...result, ok: true });
-      console.log(`\n  ${result.action.padEnd(8)} ${account.email}`);
+      console.log(`\n  ${result.action.padEnd(8)} ${account.username}  (${account.email})`);
       console.log(`           ${account.full_name} — ${account.usertype} → ${account.role}`);
     } catch (error) {
       results.push({ ...account, ok: false, message: error.message });
@@ -178,7 +188,7 @@ async function main() {
 
   const failed = results.filter(result => !result.ok);
   if (!dryRun && !failed.length) {
-    console.log('\n  Sign in at /login with the email address above.');
+    console.log('\n  Sign in at /login with the username above, not the email address.');
     if (forceChange) console.log('  Each account must choose a new password at first sign-in.');
   }
   if (failed.length) {

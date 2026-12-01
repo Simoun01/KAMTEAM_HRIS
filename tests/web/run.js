@@ -158,12 +158,15 @@ test('schemas', 'compensation rules keep each category formula type', () => {
 });
 
 test('schemas', 'an Employee account must be linked to an employee record', () => {
-  const base = { email: 'a@b.com', full_name: 'A B', password: 'Str0ng-Passphrase!' };
+  const base = { username: 'a.b', email: 'a@b.com', full_name: 'A B', password: 'Str0ng-Passphrase!' };
   assert.strictEqual(schemas.account.safeParse({ ...base, role: 'Employee' }).success, false);
   assert.ok(schemas.account.safeParse({
     ...base, role: 'Employee', employee_id: '11111111-1111-4111-8111-000000000001'
   }).success);
   assert.ok(schemas.account.safeParse({ ...base, role: 'Viewer' }).success);
+  // Without a username there is nothing to sign in with.
+  const { username, ...noUsername } = base;
+  assert.strictEqual(schemas.account.safeParse({ ...noUsername, role: 'Viewer' }).success, false);
 });
 
 // ---------------------------------------------------------------------------
@@ -292,7 +295,7 @@ test('http', 'sign-in validates its input before touching the database', async (
   const token = crypto.randomBytes(32).toString('base64url');
   const response = await call('POST', '/api/auth/login', {
     headers: { Cookie: `hris_csrf=${token}`, 'X-CSRF-Token': token },
-    body: { email: 'not-an-email', password: '' }
+    body: { username: 'someone@example.com', password: '' }
   });
   assert.strictEqual(response.status, 400);
   const payload = await response.json();
@@ -362,8 +365,27 @@ test('accounts', 'seed.sql creates the same accounts the script provisions', () 
   }
   // Both entry points must agree on how many accounts exist, or running one
   // after the other leaves an account nobody meant to create.
-  const inSql = [...seedSql.matchAll(/\('([a-z.]+@kamteam\.ph)'/g)].map(([, email]) => email);
+  const inSql = [...seedSql.matchAll(/'([a-z.]+@kamteam\.ph)'/g)].map(([, email]) => email);
   assert.deepStrictEqual([...new Set(inSql)].sort(), seededRoles.map(a => a.email).sort());
+});
+
+test('accounts', 'both seeds give every account the username it signs in with', () => {
+  const inScript = [...seedScript.matchAll(/username: '([a-z0-9._-]+)'/g)].map(([, name]) => name);
+  assert.strictEqual(inScript.length, seededRoles.length, 'every seeded account needs a username');
+  for (const name of inScript) {
+    assert.ok(seedSql.includes(`('${name}',`), `seed.sql does not seed the username ${name}`);
+    assert.doesNotThrow(() => schemas.login.parse({ username: name, password: 'x' }),
+      `${name} is not a username the sign-in form would accept`);
+  }
+});
+
+test('accounts', 'sign-in takes a username, and refuses an email address', () => {
+  assert.ok(!schemas.login.safeParse({ username: 'someone@kamteam.ph', password: 'x' }).success,
+    'an email address must not be accepted where a username is asked for');
+  assert.ok(!schemas.login.safeParse({ email: 'someone@kamteam.ph', password: 'x' }).success,
+    'the old email field must no longer be accepted');
+  assert.strictEqual(schemas.login.parse({ username: '  Siedel  ', password: 'x' }).username, 'siedel',
+    'a username is matched without regard to case or stray spaces');
 });
 
 test('accounts', 'the SQL seed writes a usable sign-in, not just a profile row', () => {

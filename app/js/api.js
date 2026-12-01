@@ -11,10 +11,28 @@ const readCookie = name =>
 
 export class ApiError extends Error {
   constructor(status, message, fields) {
-    super(message);
+    super(String(message));
     this.status = status;
     this.fields = fields;
   }
+}
+
+/**
+ * The message to show the person. `error` is a string in every response this
+ * server sends, but a gateway, a proxy or an upstream service can answer with
+ * an object instead; without this the page showed "[object Object]".
+ */
+function errorMessage(payload, status) {
+  const raw = payload?.error ?? payload?.message;
+  if (typeof raw === 'string' && raw.trim()) return raw.trim();
+  if (raw && typeof raw === 'object') {
+    const nested = raw.message || raw.error_description || raw.msg || raw.detail;
+    if (typeof nested === 'string' && nested.trim()) return nested.trim();
+  }
+  const fields = Array.isArray(payload?.fields) ? payload.fields : [];
+  const fromFields = fields.map(field => field?.message).filter(Boolean).join('; ');
+  if (fromFields) return fromFields;
+  return `Request failed (${status})`;
 }
 
 async function request(method, url, { body, raw = false, formData } = {}) {
@@ -36,7 +54,7 @@ async function request(method, url, { body, raw = false, formData } = {}) {
   try { payload = await response.json(); } catch { /* empty or non-JSON body */ }
 
   if (!response.ok) {
-    const message = payload?.error || `Request failed (${response.status})`;
+    const message = errorMessage(payload, response.status);
     // A lost session should land on the sign-in page rather than show an error
     // the user cannot act on.
     if (response.status === 401 && !url.includes('/api/auth/session')) {
@@ -65,7 +83,7 @@ export const api = {
   upload: (url, formData) => request('POST', url, { formData }),
 
   session: () => request('GET', '/api/auth/session'),
-  login: (email, password) => request('POST', '/api/auth/login', { body: { email, password } }),
+  login: (username, password) => request('POST', '/api/auth/login', { body: { username, password } }),
   logout: () => request('POST', '/api/auth/logout'),
 
   list: (module, params) => request('GET', `/api/${module}${query(params)}`),

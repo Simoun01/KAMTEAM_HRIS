@@ -17,24 +17,46 @@ function safeNext(fallback) {
   return /^\/(?!\/)/.test(next) ? next : fallback;
 }
 
+const username = () => document.getElementById('username');
+const password = () => document.getElementById('password');
+
+function showError(message, focus = password()) {
+  errorBox.textContent = message;
+  errorBox.hidden = false;
+  password().value = '';
+  focus.focus();
+}
+
 form.addEventListener('submit', async event => {
   event.preventDefault();
   errorBox.hidden = true;
+
+  // Checked here as well as on the server, so an empty or obviously wrong box
+  // says what to do instead of spending a sign-in attempt to be told.
+  const name = username().value.trim().toLowerCase();
+  username().value = name;
+  if (!name) {
+    showError('Enter your HRIS username.', username());
+    return;
+  }
+  if (name.includes('@')) {
+    showError('Enter your username, not your email address.', username());
+    return;
+  }
+  if (!password().value) {
+    showError('Enter your HRIS password.');
+    return;
+  }
+
   submit.disabled = true;
   submit.textContent = 'Signing in…';
 
   try {
-    const { data } = await api.login(
-      document.getElementById('email').value.trim(),
-      document.getElementById('password').value
-    );
+    const { data } = await api.login(name, password().value);
     const landing = data.landing === '/portal' ? '/portal' : safeNext('/');
     location.replace(landing);
   } catch (error) {
-    errorBox.textContent = error.message;
-    errorBox.hidden = false;
-    document.getElementById('password').value = '';
-    document.getElementById('password').focus();
+    showError(error.message || 'Sign-in failed. Try again.');
   } finally {
     submit.disabled = false;
     submit.textContent = 'Sign in';

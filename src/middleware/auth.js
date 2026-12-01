@@ -75,7 +75,7 @@ async function loadProfile(userId) {
   if (cached !== undefined) return cached;
   const { data, error } = await adminClient()
     .from('profiles')
-    .select('id, email, full_name, role, status, employee_id, must_change_password, password_changed_at')
+    .select('id, username, email, full_name, role, status, employee_id, must_change_password, password_changed_at')
     .eq('id', userId)
     .maybeSingle();
   if (error) throw new HttpError(500, `Could not load the signed-in profile: ${error.message}`);
@@ -158,6 +158,7 @@ async function buildAuthContext(req, accessToken, claims) {
   }
   return {
     userId,
+    username: profile.username,
     email: profile.email,
     name: profile.full_name,
     role: profile.role,

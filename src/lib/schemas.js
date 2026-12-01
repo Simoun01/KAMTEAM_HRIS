@@ -43,9 +43,23 @@ const password = () => z.string()
   .refine(v => /\d/.test(v), 'Include a number')
   .refine(v => /[^A-Za-z0-9]/.test(v), 'Include a symbol');
 
+/**
+ * What a person types at sign-in. The same shape the database enforces in
+ * profiles_username_ck: lower case, 3-40 characters, starting with a letter
+ * or a digit. An email address is rejected with its own message rather than
+ * a shape complaint, because typing one is the obvious mistake to make.
+ */
+const username = () => z.string().trim().toLowerCase()
+  .min(1, 'Enter your username')
+  .refine(v => !v.includes('@'), 'Enter your username, not your email address')
+  .pipe(z.string()
+    .min(3, 'A username is at least 3 characters')
+    .max(40, 'That username is too long')
+    .regex(/^[a-z0-9][a-z0-9._-]*$/, 'Use letters, numbers, dots, dashes or underscores'));
+
 const login = z.strictObject({
-  email: z.string().trim().toLowerCase().email('Enter a valid email address').max(200),
-  password: z.string().min(1, 'Enter your password').max(200)
+  username: username(),
+  password: z.string().min(1, 'Enter your HRIS password').max(200)
 });
 
 const changePassword = z.strictObject({
@@ -228,6 +242,7 @@ const portalTask = z.strictObject({ id: uuid() });
 // ------------------------------ admin ---------------------------------
 
 const account = z.strictObject({
+  username: username(),
   email: z.string().trim().toLowerCase().email('Enter a valid email address').max(200),
   full_name: requiredText(160),
   role: z.enum(ROLES),
@@ -239,6 +254,7 @@ const account = z.strictObject({
 });
 
 const accountUpdate = z.strictObject({
+  username: username().optional(),
   full_name: requiredText(160).optional(),
   role: z.enum(ROLES).optional(),
   status: z.enum(['Active', 'Disabled', 'Locked']).optional(),
@@ -276,7 +292,7 @@ module.exports = {
     HIRING_STAGE, PAYROLL_STATUS, DOCUMENT_STATUS, REVIEW_STATUS, ANNOUNCEMENT_STATUS,
     TASK_PRIORITY, TASK_STATUS, ONBOARDING_STATUS, REQUEST_TYPE, ROLES
   },
-  password, login, changePassword, employee, attendance, leave, applicant, onboarding,
+  password, username, login, changePassword, employee, attendance, leave, applicant, onboarding,
   payroll, payrollRules, document, performance, announcement, task,
   portalClockIn, portalLeave, portalRequest, portalTask,
   account, accountUpdate, accountPasswordReset, leaveDecision, payrollRelease,

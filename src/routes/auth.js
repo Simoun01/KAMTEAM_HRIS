@@ -26,6 +26,7 @@ const router = express.Router();
 function publicUser(auth, extra = {}) {
   return {
     id: auth.userId,
+    username: auth.username,
     email: auth.email,
     name: auth.name,
     role: auth.role,
@@ -54,36 +55,54 @@ async function registerSession(userId, req) {
 // ------------------------------- sign in ------------------------------
 
 router.post('/login', loginLimiter, validateBody(schemas.login), asyncRoute(async (req, res) => {
-  const { email, password } = req.body;
+  const { username, password } = req.body;
   const ip = clientIp(req) || null;
   const admin = adminClient();
 
+  // The person signs in with a username; Supabase Auth authenticates the
+  // address behind it. The lookup runs on the service-role client because an
+  // unauthenticated request cannot read profiles, and it reveals nothing: an
+  // unknown username and a wrong password end in the same message below.
+  const account = unwrap(
+    await admin.from('profiles').select('email').eq('username', username).maybeSingle(),
+    'Sign-in is unavailable'
+  );
+  const email = account?.email || null;
+
   // Per-account and per-address throttle, held in the database so it
-  // survives a restart and applies across every running instance.
-  const guard = unwrap(await admin.rpc('login_guard', { p_identifier: email, p_ip: ip }), 'Sign-in is unavailable');
+  // survives a restart and applies across every running instance. It is keyed
+  // on the account's address when the username is known, so the count follows
+  // the account rather than the spelling that was typed.
+  const identifier = email || `username:${username}`;
+  const guard = unwrap(await admin.rpc('login_guard', { p_identifier: identifier, p_ip: ip }), 'Sign-in is unavailable');
   if (guard && guard.allowed === false) {
     await recordSecurityEvent(req, 'login_blocked', {
-      severity: 'high', actorEmail: email, detail: { reason: guard.reason, failures: guard.failures }
+      severity: 'high', actorEmail: email, detail: { reason: guard.reason, failures: guard.failures, username }
     });
     throw new HttpError(429, guard.reason === 'account_locked'
       ? `Too many failed attempts for this account. Try again in about ${Math.ceil((guard.retry_after_seconds || 900) / 60)} minutes.`
       : 'Too many sign-in attempts from this address. Try again later.');
   }
 
-  const { data, error } = await authClient().auth.signInWithPassword({ email, password });
+  // No address behind the username means no such account; it still costs an
+  // attempt, so the form cannot be used to find out which usernames exist.
+  const attempt = email
+    ? await authClient().auth.signInWithPassword({ email, password })
+    : { data: null, error: new Error('unknown username') };
+  const { data, error } = attempt;
 
   if (error || !data?.session) {
     await admin.rpc('record_login_attempt', {
-      p_identifier: email, p_ip: ip, p_success: false, p_user_agent: userAgent(req)
+      p_identifier: identifier, p_ip: ip, p_success: false, p_user_agent: userAgent(req)
     });
-    // One message for a wrong password and for an unknown address: a sign-in
+    // One message for a wrong password and for an unknown username: a sign-in
     // form should not confirm which accounts exist.
-    throw new HttpError(401, 'Incorrect email or password');
+    throw new HttpError(401, 'Incorrect username or password');
   }
 
   const profile = unwrap(
     await admin.from('profiles')
-      .select('id, email, full_name, role, status, employee_id, must_change_password')
+      .select('id, username, email, full_name, role, status, employee_id, must_change_password')
       .eq('id', data.session.user.id).maybeSingle(),
     'Could not load your profile'
   );
@@ -93,7 +112,7 @@ router.post('/login', loginLimiter, validateBody(schemas.login), asyncRoute(asyn
     // Supabase just issued rather than leaving it live.
     await admin.auth.admin.signOut(data.session.access_token, 'global').catch(() => {});
     await admin.rpc('record_login_attempt', {
-      p_identifier: email, p_ip: ip, p_success: false, p_user_agent: userAgent(req)
+      p_identifier: identifier, p_ip: ip, p_success: false, p_user_agent: userAgent(req)
     });
     await recordSecurityEvent(req, 'login_rejected_inactive_account', {
       severity: 'medium', actorEmail: email, detail: { status: profile?.status || 'missing profile' }
@@ -104,7 +123,7 @@ router.post('/login', loginLimiter, validateBody(schemas.login), asyncRoute(asyn
   }
 
   await admin.rpc('record_login_attempt', {
-    p_identifier: email, p_ip: ip, p_success: true, p_user_agent: userAgent(req)
+    p_identifier: identifier, p_ip: ip, p_success: true, p_user_agent: userAgent(req)
   });
 
   const sessionId = await registerSession(profile.id, req);
@@ -118,7 +137,8 @@ router.post('/login', loginLimiter, validateBody(schemas.login), asyncRoute(asyn
   res.json({
     data: {
       user: {
-        id: profile.id, email: profile.email, name: profile.full_name, role: profile.role,
+        id: profile.id, username: profile.username, email: profile.email,
+        name: profile.full_name, role: profile.role,
         employee_id: profile.employee_id, must_change_password: profile.must_change_password
       },
       csrf_token: csrfToken,

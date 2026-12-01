@@ -28,8 +28,8 @@ export async function accountsScreen(container) {
       {
         label: 'Account',
         render: row => el('div', { class: 'cell-person' }, [
-          el('strong', { text: row.full_name || row.email }),
-          el('small', { text: row.email })
+          el('strong', { text: row.full_name || row.username }),
+          el('small', { text: `${row.username} · ${row.email}` })
         ])
       },
       { label: 'Role', render: row => badge(row.role) },
@@ -110,13 +110,15 @@ async function permissionMatrix() {
 async function openAccountForm(reload, row = null) {
   await loadReferenceData();
   const values = await modal({
-    title: row ? `Edit ${row.email}` : 'New account',
+    title: row ? `Edit ${row.username}` : 'New account',
     description: row
-      ? 'Changing the role or status signs this account out of every device.'
-      : 'This creates the sign-in and the HRIS profile together. An employee portal account must be linked to an employee record.',
+      ? 'The username is what this person types at sign-in. Changing the role or status signs this account out of every device.'
+      : 'This creates the sign-in and the HRIS profile together. The person signs in with the username and password set here. An employee portal account must be linked to an employee record.',
     submitLabel: row ? 'Save changes' : 'Create account',
     fields: row
       ? [
+        { name: 'username', label: 'Username', required: true, value: row.username, autocomplete: 'off',
+          hint: 'Typed at sign-in. Lower case letters, numbers, dots, dashes or underscores.' },
         { name: 'full_name', label: 'Full name', required: true, value: row.full_name },
         { name: 'role', label: 'Role', type: 'select', options: ROLES, value: row.role, disabled: row.id === state.user.id },
         { name: 'status', label: 'Status', type: 'select', options: ['Active', 'Disabled', 'Locked'], value: row.status, disabled: row.id === state.user.id },
@@ -127,7 +129,10 @@ async function openAccountForm(reload, row = null) {
         { name: 'must_change_password', label: 'Require a password change at next sign-in', type: 'checkbox', value: row.must_change_password }
       ]
       : [
-        { name: 'email', label: 'Email', type: 'email', required: true, autocomplete: 'off' },
+        { name: 'username', label: 'Username', required: true, autocomplete: 'off',
+          hint: 'Typed at sign-in. Lower case letters, numbers, dots, dashes or underscores.' },
+        { name: 'email', label: 'Email', type: 'email', required: true, autocomplete: 'off',
+          hint: 'How HR reaches this person. It is not typed at sign-in.' },
         { name: 'full_name', label: 'Full name', required: true },
         { name: 'role', label: 'Role', type: 'select', options: ROLES, value: 'Viewer' },
         {
@@ -146,6 +151,9 @@ async function openAccountForm(reload, row = null) {
 
   try {
     const payload = { ...values, employee_id: values.employee_id || null };
+    if (payload.username) payload.username = String(payload.username).trim().toLowerCase();
+    // An unchanged username would be a needless uniqueness check on save.
+    if (row && payload.username === row.username) delete payload.username;
     if (row) {
       if (row.id === state.user.id) { delete payload.role; delete payload.status; }
       await api.put(`/api/accounts/${row.id}`, payload);
@@ -161,7 +169,7 @@ async function openAccountForm(reload, row = null) {
 
 async function resetPassword(row, reload) {
   const values = await modal({
-    title: `Set a password for ${row.email}`,
+    title: `Set a password for ${row.username}`,
     description: 'The account is signed out everywhere once the password changes. Hand the new password over in person or through a channel you trust.',
     submitLabel: 'Set password',
     fields: [

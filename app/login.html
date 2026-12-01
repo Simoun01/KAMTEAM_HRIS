@@ -23,12 +23,15 @@
 
     <form id="login-form" novalidate>
       <label class="field">
-        <span class="field-label">Work email</span>
-        <input id="email" name="email" type="email" autocomplete="username" required autofocus>
+        <span class="field-label">Username</span>
+        <input id="username" name="username" type="text" autocomplete="username"
+               placeholder="Your HRIS username" spellcheck="false" autocapitalize="none"
+               autocorrect="off" required autofocus>
       </label>
       <label class="field">
-        <span class="field-label">Password</span>
-        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <span class="field-label">HRIS password</span>
+        <input id="password" name="password" type="password" autocomplete="current-password"
+               placeholder="Your HRIS password" required>
       </label>
       <p id="error" class="form-error" hidden></p>
       <button id="submit" class="btn btn-primary btn-block" type="submit">Sign in</button>
