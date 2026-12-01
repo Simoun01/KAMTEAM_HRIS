@@ -94,7 +94,11 @@ const page = file => (req, res, next) => {
   res.sendFile(target, error => (error ? next(error) : undefined));
 };
 
-app.get('/', page('index.html'));
+// The sign-in page is the front door. The HR application lives at /app, so
+// an address bar showing / is never a half-loaded shell waiting on a session
+// check — vercel.json redirects the same way.
+app.get('/', (req, res) => res.redirect('/login'));
+app.get('/app', page('app.html'));
 app.get('/login', page('login.html'));
 app.get('/portal', page('portal.html'));
 
@@ -110,7 +114,7 @@ app.use(express.static(APP_DIR, {
 
 app.use((req, res) => {
   res.status(404);
-  if (req.accepts('html')) return page('index.html')(req, res);
+  if (req.accepts('html')) return page('app.html')(req, res);
   res.json({ error: 'Not found' });
 });
 

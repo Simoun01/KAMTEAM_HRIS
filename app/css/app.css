@@ -415,3 +415,69 @@ tbody tr:hover td { background: var(--surface-2); }
   body { background: #fff; }
   .card { box-shadow: none; border-color: #ccc; break-inside: avoid; }
 }
+
+/* ------------------------------ the guide ------------------------------
+   The ? beside the account name. A contents list on the left, one topic on
+   the right; on a narrow screen the list sits above the topic instead. */
+
+.btn-help {
+  width: 30px; padding-left: 0; padding-right: 0;
+  font-weight: 700; border-radius: 50%;
+}
+
+.help-card { width: min(940px, 100%); }
+
+.help-layout {
+  display: grid; grid-template-columns: 210px 1fr;
+  gap: 16px; margin: 14px 0;
+  align-items: start;
+}
+
+.help-list {
+  display: flex; flex-direction: column; gap: 2px;
+  border-right: 1px solid var(--border); padding-right: 10px;
+  max-height: 58vh; overflow-y: auto;
+}
+.help-link {
+  border: 0; background: transparent; color: var(--text);
+  text-align: left; font: inherit; font-size: 13px;
+  padding: 7px 9px; border-radius: 7px; cursor: pointer;
+}
+.help-link:hover { background: var(--surface-2); }
+.help-link.active { background: var(--brand); color: var(--brand-ink); font-weight: 600; }
+
+.help-pane { max-height: 58vh; overflow-y: auto; padding-right: 4px; }
+.help-pane:focus { outline: none; }
+.help-pane h3 { font-size: 16px; margin-bottom: 6px; }
+.help-pane h4 {
+  font-size: 12px; color: var(--text-muted);
+  text-transform: uppercase; letter-spacing: .5px;
+  border-bottom: 1px solid var(--border); padding-bottom: 5px;
+  margin: 18px 0 10px;
+}
+.help-intro { color: var(--text-muted); font-size: 13px; }
+
+.help-steps { margin: 0; padding-left: 20px; }
+.help-steps li { font-size: 13.5px; margin-bottom: 7px; }
+
+.help-buttons { margin: 0; font-size: 13.5px; }
+.help-buttons dt {
+  font-weight: 600; font-family: var(--mono); font-size: 12.5px;
+  background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: 6px; padding: 2px 7px; display: inline-block;
+  margin-bottom: 4px;
+}
+.help-buttons dd { margin: 0 0 12px; color: var(--text-muted); }
+
+.help-notes { margin: 0; padding-left: 20px; }
+.help-notes li { font-size: 13.5px; margin-bottom: 7px; color: var(--text-muted); }
+
+@media (max-width: 720px) {
+  .help-layout { grid-template-columns: 1fr; }
+  .help-list {
+    flex-direction: row; flex-wrap: wrap;
+    border-right: 0; border-bottom: 1px solid var(--border);
+    padding: 0 0 10px; max-height: none;
+  }
+  .help-pane { max-height: none; }
+}

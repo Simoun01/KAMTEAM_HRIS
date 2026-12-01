@@ -16,7 +16,7 @@
 --   michael          michael@kamteam.ph           Michael
 --                    systemadmin -> HR Administrator
 --   faith            faith@kamteam.ph             Faith
---                    HRIS        -> HR Manager
+--                    HRIS        -> HR Administrator
 --
 -- The role on the right is what role_permissions and every policy in
 -- migration 0002 enforce; the label on the left is the job title it was
@@ -56,7 +56,7 @@ begin
     select * from (values
       ('siedel',  'siedel@kamteam.ph',          'Siedel Cabrales', 'systemadmin', 'HR Administrator'),
       ('michael', 'michael@kamteam.ph',         'Michael',         'systemadmin', 'HR Administrator'),
-      ('faith',   'faith@kamteam.ph',           'Faith',           'HRIS',        'HR Manager')
+      ('faith',   'faith@kamteam.ph',           'Faith',           'HRIS',        'HR Administrator')
     ) as t(username, email, full_name, usertype, role)
   loop
     select id into existing_id from auth.users u where u.email = account.email;

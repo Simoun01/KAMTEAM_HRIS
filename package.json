@@ -16,6 +16,7 @@
     "db:push": "supabase db push",
     "db:reset": "supabase db reset",
     "check": "node scripts/check.js",
+    "docs:manual": "python scripts/make-manual.py",
     "test": "node tests/web/run.js"
   },
   "dependencies": {

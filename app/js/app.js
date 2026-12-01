@@ -8,6 +8,7 @@ import {
 } from './screens/hr.js';
 import { payrollScreen, payrollRulesScreen } from './screens/payroll.js';
 import { accountsScreen, settingsScreen, auditScreen, securityScreen } from './screens/admin.js';
+import { openHelp } from './help.js';
 
 /**
  * Every screen names the permission it needs. The sidebar is built from the
@@ -132,6 +133,14 @@ function buildHeader() {
       el('strong', { text: state.user.name || state.user.email }),
       el('small', { text: state.user.role })
     ]),
+    // The guide opens on whichever screen the person is looking at, so the
+    // answer to "what does this button do" is one press away from the button.
+    el('button', {
+      class: 'btn btn-ghost btn-sm btn-help', type: 'button', text: '?',
+      title: 'How to use this program',
+      'aria-label': 'How to use this program',
+      onclick: () => openHelp(location.hash.slice(1) || 'overview')
+    }),
     el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: 'Password', onclick: () => changeOwnPassword() }),
     el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: 'Sessions', onclick: showSessions }),
     el('button', {

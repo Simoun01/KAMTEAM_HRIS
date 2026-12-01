@@ -341,7 +341,7 @@ test('http', 'health reports a degraded database instead of crashing', async () 
 });
 
 test('http', 'the sign-in page and the application shell are served', async () => {
-  for (const pathname of ['/', '/login', '/portal']) {
+  for (const pathname of ['/app', '/login', '/portal']) {
     const response = await call('GET', pathname);
     assert.strictEqual(response.status, 200, `${pathname} should be served`);
     assert.match(response.headers.get('content-type') || '', /text\/html/);
@@ -508,7 +508,7 @@ test('vercel', 'hashed assets are cached hard and pages are not cached at all', 
   const headerFor = source => (config.headers.find(rule => rule.source === source)?.headers || [])
     .reduce((found, header) => (header.key === 'Cache-Control' ? header.value : found), '');
   assert.match(headerFor('/assets/(.*)'), /immutable/);
-  assert.match(headerFor('/(index|login|portal)'), /no-store/);
+  assert.match(headerFor('/(app|login|portal)'), /no-store/);
 });
 
 test('vercel', 'the deployment excludes the records and the migrations', () => {
@@ -641,11 +641,11 @@ const frontendFiles = [];
 
 test('frontend', 'the Vite build keeps the pages free of inline script', () => {
   const built = path.join(ROOT, 'dist');
-  if (!fs.existsSync(path.join(built, 'index.html'))) {
+  if (!fs.existsSync(path.join(built, 'app.html'))) {
     // Nothing built in this checkout; `npm run build` covers it.
     return;
   }
-  for (const page of ['index.html', 'login.html', 'portal.html']) {
+  for (const page of ['app.html', 'login.html', 'portal.html']) {
     const html = fs.readFileSync(path.join(built, page), 'utf8');
     assert.ok(!/<script(?![^>]*\bsrc=)/.test(html),
       `the build inlined a script into ${page}; the CSP has no 'unsafe-inline'`);

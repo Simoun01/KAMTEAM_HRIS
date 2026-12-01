@@ -104,7 +104,7 @@ locally. Three accounts: two administrators and one HR manager.
 |---|---|---|---|---|
 | `siedel` | siedel@kamteam.ph | Siedel Cabrales | systemadmin | HR Administrator |
 | `michael` | michael@kamteam.ph | Michael | systemadmin | HR Administrator |
-| `faith` | faith@kamteam.ph | Faith | HRIS | HR Manager |
+| `faith` | faith@kamteam.ph | Faith | HRIS | HR Administrator |
 
 Sign-in asks for the **username**, not the email address. The address stays on
 the profile — it is how HR reaches the person, and Supabase Auth still holds
@@ -267,6 +267,28 @@ Two directories are kept only until the one-time import has been run:
   have checked the results.
 
 ---
+
+## The built-in guide
+
+Every screen is explained inside the application: press the **?** beside your
+name at the top right and the guide opens on the screen you are looking at,
+with a step-by-step for that screen and a line for every button on it. It
+shows only the screens your role can open.
+
+The same text is also a printable manual,
+[docs/How-to-use-KAM-TEAM-HRIS.pdf](docs/How-to-use-KAM-TEAM-HRIS.pdf). Both
+are generated from one source, `app/js/help-content.js`, so they cannot drift
+apart — edit the guide and run `npm run docs:manual` to reprint the PDF.
+(Needs `pip install reportlab`.)
+
+## Addresses
+
+| Path | What is there |
+|---|---|
+| `/` | Redirects to the sign-in page |
+| `/login` | Sign in with your username |
+| `/app` | The HR application, after signing in |
+| `/portal` | Employee self-service, where an Employee account lands |
 
 ## Deploying to Vercel through GitHub
 

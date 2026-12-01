@@ -49,7 +49,7 @@ const ACCOUNTS = [
     email: 'faith@kamteam.ph',
     full_name: 'Faith',
     usertype: 'HRIS',
-    role: 'HR Manager'
+    role: 'HR Administrator'
   }
 ];
 

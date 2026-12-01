@@ -10,6 +10,13 @@
       "maxDuration": 15
     }
   },
+  "redirects": [
+    {
+      "source": "/",
+      "destination": "/login",
+      "permanent": false
+    }
+  ],
   "rewrites": [
     {
       "source": "/api/:path*",
@@ -31,7 +38,7 @@
       ]
     },
     {
-      "source": "/(index|login|portal)",
+      "source": "/(app|login|portal)",
       "headers": [
         { "key": "Cache-Control", "value": "no-store" }
       ]

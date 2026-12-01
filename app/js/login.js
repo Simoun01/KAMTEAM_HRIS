@@ -17,6 +17,12 @@ function safeNext(fallback) {
   return /^\/(?!\/)/.test(next) ? next : fallback;
 }
 
+// The sign-in page is the site's front door, so someone who is already
+// signed in and opens it is sent straight on rather than asked again.
+api.session()
+  .then(({ data }) => location.replace(data.user.role === 'Employee' ? '/portal' : safeNext('/app')))
+  .catch(() => { /* not signed in: the form below is the right thing to show */ });
+
 const username = () => document.getElementById('username');
 const password = () => document.getElementById('password');
 
@@ -53,7 +59,7 @@ form.addEventListener('submit', async event => {
 
   try {
     const { data } = await api.login(name, password().value);
-    const landing = data.landing === '/portal' ? '/portal' : safeNext('/');
+    const landing = data.landing === '/portal' ? '/portal' : safeNext('/app');
     location.replace(landing);
   } catch (error) {
     showError(error.message || 'Sign-in failed. Try again.');

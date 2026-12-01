@@ -163,7 +163,7 @@ router.post('/login', loginLimiter, validateBody(schemas.login), asyncRoute(asyn
         employee_id: profile.employee_id, must_change_password: profile.must_change_password
       },
       csrf_token: csrfToken,
-      landing: profile.role === 'Employee' ? '/portal' : '/'
+      landing: profile.role === 'Employee' ? '/portal' : '/app'
     }
   });
 }));

@@ -30,7 +30,7 @@ export default defineConfig({
     assetsInlineLimit: 0,
     rollupOptions: {
       input: {
-        index: resolve(__dirname, 'app/index.html'),
+        app: resolve(__dirname, 'app/app.html'),
         login: resolve(__dirname, 'app/login.html'),
         portal: resolve(__dirname, 'app/portal.html')
       }
