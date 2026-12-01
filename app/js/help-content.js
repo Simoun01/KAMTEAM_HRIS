@@ -74,7 +74,10 @@ const TOPICS = [
       ['Edit', 'Change any of those details.'],
       ['Export CSV', 'Downloads the list as it is currently filtered, for a spreadsheet.']
     ],
-    notes: ['Changing the payroll category changes how future payroll rows are calculated for that person.']
+    notes: [
+      'Changing the payroll category changes how future payroll rows are calculated for that person.',
+      'The "Paid" tag says how often that person is paid — weekly, every two weeks, or monthly. It decides which payroll run picks them up, so one payroll can pay some people weekly and others monthly. A new employee starts on the default set in Settings.'
+    ]
   },
   {
     id: 'attendance',
@@ -152,20 +155,24 @@ const TOPICS = [
       + 'adjustments; rates, base pay, overtime and net pay are worked out from the '
       + 'compensation rules in force for that period.',
     steps: [
-      'Easiest route: press "Generate from attendance", give a date range and a period label, and press Generate. It reads the attendance already recorded and creates one Draft row per employee.',
+      'Easiest route: press "Generate payroll". Choose who to pay — everyone, or just the people paid weekly, fortnightly or monthly — check the dates and the period label, and press Generate.',
+      'It creates one Draft row per employee, with the hours taken from the attendance already recorded. Everyone on the books gets a row, including people with no attendance in the period.',
       'Or press "+ Add payroll row" to enter one by hand.',
       'Open a row to add a bonus, a deduction, or the SSS and PhilHealth contributions.',
       'Check the figures, then set the status: Draft → Ready → Sent to Finance → Paid.',
       'Press "Release" on a row to let that employee see their payslip in their portal.'
     ],
     buttons: [
-      ['Generate from attendance', 'Builds Draft rows for everyone from recorded attendance in a date range. Rows that already exist for the period are left alone, so it is safe to run again.'],
+      ['Generate payroll', 'Builds the Draft rows for a period. Pick a cadence to pay only the people tagged with it. Anyone who already has a row for the period is left alone, so pressing it twice changes nothing.'],
       ['+ Add payroll row', 'Creates one row by hand, for a person or a case the generator does not cover.'],
       ['Release', 'Publishes the payslip to the employee\'s own portal. The row has to be Ready, Sent to Finance or Paid first.'],
       ['Withdraw', 'Takes a released payslip back out of the portal.'],
       ['The totals line', 'Shows base, overtime and net for everything currently in view — it follows your filters.']
     ],
     notes: [
+      'Each employee is tagged on their own record with how often they are paid — weekly, every two weeks, or monthly. A generation run pays only the people on the cadence you choose, so weekly and monthly staff can sit in the same payroll without colliding.',
+      'Payroll can also generate itself. In Settings → Payroll schedule, switch "Generate each period automatically" on and every cadence in use is closed off a day or so after its period ends. It only ever creates Draft rows — nothing is released or paid without someone doing it.',
+      'For a person on a fixed amount, the last amount they were paid is carried forward into the new row, so the usual case needs no typing.',
       'You cannot type a net pay figure. If an amount looks wrong, the cause is the hours, the category or the rate version — not the row.',
       'A released payslip keeps the figures it was released with, even if something is recalculated later.'
     ]
@@ -340,10 +347,15 @@ const TOPICS = [
     ],
     buttons: [
       ['Edit company', 'Sets the legal name and organisation details used across the system.'],
+      ['Edit schedule', 'Sets how long a payroll period is, how long to wait after it ends before building the rows, and whether finished periods are generated automatically.'],
       ['Edit list', 'Changes one of the drop-down lists used elsewhere.'],
       ['Reset module', 'Deletes every record in one module. You must type the module name to confirm, and it is written to the audit trail. HR Administrator only.']
     ],
-    notes: ['Resetting a module cannot be undone. It is there for clearing test data before real records go in, and for almost nothing else.']
+    notes: [
+      'The payroll schedule sets the DEFAULT pay period a new employee is given. An individual is changed on their own record, under "Paid", so one company can pay some people weekly and others monthly.',
+      'With automatic generation switched on, each cadence is closed off on its own: a week ends for the weekly staff while the monthly people are still mid-period. It creates Draft rows only — nothing is released or paid without someone doing it.',
+      'Resetting a module cannot be undone. It is there for clearing test data before real records go in, and for almost nothing else.'
+    ]
   }
 ];
 

@@ -17,6 +17,9 @@ const clock = () => z.union([z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use 
 
 const EMPLOYEE_STATUS = ['Active', 'On Leave', 'Probationary', 'Resigned', 'Terminated', 'Contractual', 'Intern'];
 const EMPLOYEE_CATEGORY = ['Regular', 'B-Trainee', 'P-Trainee', 'Team Leader'];
+// How often this person is paid. It decides which generation run picks
+// them up, so one payroll can pay some people weekly and others monthly.
+const PAY_FREQUENCY = ['Weekly', 'Biweekly', 'Monthly'];
 const ATTENDANCE_STATUS = ['Present', 'Late', 'Absent', 'Half Day', 'Holiday', 'Rest Day'];
 const WORK_STATE = ['Work On Site', 'Work From Home'];
 const LEAVE_STATUS = ['Pending', 'Approved', 'Rejected', 'Cancelled'];
@@ -77,6 +80,7 @@ const employee = z.strictObject({
   position: text(120).default(''),
   status: z.enum(EMPLOYEE_STATUS).default('Active'),
   employee_category: z.enum(EMPLOYEE_CATEGORY).default('Regular'),
+  pay_frequency: z.enum(PAY_FREQUENCY).default('Weekly'),
   hire_date: date(),
   employment_type: text(60).default('Full Time'),
   salary_grade: text(40).default(''),
@@ -265,6 +269,19 @@ const accountUpdate = z.strictObject({
 const accountPasswordReset = z.strictObject({ password: password(), must_change_password: z.coerce.boolean().default(true) });
 const leaveDecision = z.strictObject({ status: z.enum(['Approved', 'Rejected', 'Cancelled']), note: text(500).default('') });
 const payrollRelease = z.strictObject({ release: z.coerce.boolean().default(true) });
+
+// Generating a period. The label may be left out, and the database names
+// the period from the cadence in force rather than the browser guessing.
+const payrollGenerate = z.strictObject({
+  from: date(),
+  to: date(),
+  period: requiredText(40).optional(),
+  // Left out means every employee whatever their tag, which is what a
+  // one-off generation over a chosen range should do.
+  cadence: z.enum(['weekly', 'biweekly', 'monthly']).optional()
+}).refine(value => value.to >= value.from, {
+  message: 'The period must end on or after it starts', path: ['to']
+});
 const portalRequestDecision = z.strictObject({ status: z.enum(['Approved', 'Rejected']), response: text(2000).default('') });
 const archiveAction = z.strictObject({ archived: z.coerce.boolean().default(true) });
 const moduleReset = z.strictObject({ confirm: requiredText(60) });
@@ -288,13 +305,13 @@ const listQuery = z.object({
 
 module.exports = {
   enums: {
-    EMPLOYEE_STATUS, EMPLOYEE_CATEGORY, ATTENDANCE_STATUS, WORK_STATE, LEAVE_STATUS,
+    EMPLOYEE_STATUS, EMPLOYEE_CATEGORY, PAY_FREQUENCY, ATTENDANCE_STATUS, WORK_STATE, LEAVE_STATUS,
     HIRING_STAGE, PAYROLL_STATUS, DOCUMENT_STATUS, REVIEW_STATUS, ANNOUNCEMENT_STATUS,
     TASK_PRIORITY, TASK_STATUS, ONBOARDING_STATUS, REQUEST_TYPE, ROLES
   },
   password, username, login, changePassword, employee, attendance, leave, applicant, onboarding,
   payroll, payrollRules, document, performance, announcement, task,
   portalClockIn, portalLeave, portalRequest, portalTask,
-  account, accountUpdate, accountPasswordReset, leaveDecision, payrollRelease,
+  account, accountUpdate, accountPasswordReset, leaveDecision, payrollRelease, payrollGenerate,
   portalRequestDecision, archiveAction, moduleReset, settingUpdate, listQuery
 };

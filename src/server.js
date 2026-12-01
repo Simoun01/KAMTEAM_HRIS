@@ -69,6 +69,11 @@ app.use('/api', security.csrfGuard);
 
 app.use('/api/auth', require('./routes/auth'));
 
+// The host's scheduler, which carries a shared secret rather than a session.
+// Mounted before the Employee confinement below because it has no session at
+// all, and it authenticates itself.
+app.use('/api/scheduled', require('./routes/scheduled'));
+
 // Past this point an Employee account is confined to /api/portal.
 app.use('/api', blockEmployeeFromAdminApi);
 app.use('/api/portal', require('./routes/portal'));

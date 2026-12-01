@@ -179,6 +179,43 @@ payroll.post('/:id/release', writeLimiter, requireAuth, requirePermission('payro
     res.json({ data });
   }));
 
+/**
+ * The period the cadence puts a date in — what the Payroll screen fills the
+ * generate form in with, so the dates and the label come from the settings
+ * rather than from the browser guessing at them.
+ */
+payroll.get('/period', requireAuth, requirePermission('payroll', 'read'), asyncRoute(async (req, res) => {
+  const on = typeof req.query.on === 'string' && req.query.on ? req.query.on : null;
+  const cadence = ['weekly', 'biweekly', 'monthly'].includes(req.query.cadence)
+    ? req.query.cadence : null;
+  const rows = unwrap(
+    await req.auth.db.rpc('payroll_period_for', { p_on: on, p_cadence: cadence }),
+    'Could not work out the payroll period');
+  res.json({ data: Array.isArray(rows) ? rows[0] : rows });
+}));
+
+/**
+ * Builds a period's Draft rows. The work is one statement in the database:
+ * every employee on the books is covered, amounts are computed by the
+ * payroll trigger, and an employee who already has a live row for the
+ * period is skipped, so pressing it twice changes nothing.
+ */
+payroll.post('/generate', writeLimiter, requireAuth, requirePermission('payroll', 'write'),
+  validateBody(schemas.payrollGenerate), asyncRoute(async (req, res) => {
+    const data = unwrap(
+      await req.auth.db.rpc('generate_payroll', {
+        p_from: req.body.from,
+        p_to: req.body.to,
+        p_period: req.body.period || null,
+        p_cadence: req.body.cadence || null
+      }),
+      'Could not generate payroll for that period'
+    );
+    // The trail entry is written inside the database function, against the
+    // session that called it, so it is not repeated here.
+    res.json({ data });
+  }));
+
 router.use('/payroll', payroll);
 
 // ------------------------- compensation rules -------------------------

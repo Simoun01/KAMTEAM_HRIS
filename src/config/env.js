@@ -69,6 +69,11 @@ const config = {
     sameSite: optional('COOKIE_SAMESITE', 'strict')
   },
 
+  // The scheduler's shared secret. Vercel sends it as a bearer token on the
+  // cron request; with nothing configured the scheduled route refuses
+  // everyone, which is the right default for a job that writes payroll.
+  cronSecret: optional('CRON_SECRET', ''),
+
   security: {
     trustProxy: bool('TRUST_PROXY', isProduction || onVercel),
     maxUploadBytes: number('MAX_UPLOAD_BYTES', 10 * 1024 * 1024),

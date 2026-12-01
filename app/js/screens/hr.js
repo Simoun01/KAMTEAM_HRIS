@@ -11,6 +11,17 @@ const leaveTypes = () => setting('leave_types',
 const documentCategories = () => setting('document_categories',
   ['Contract', 'Government ID', 'Certificate', 'Payslip', 'Policy', 'Memo', 'Clearance', 'General']);
 const CATEGORIES = ['Regular', 'B-Trainee', 'P-Trainee', 'Team Leader'];
+
+// How often this person is paid. It decides which generation run picks them
+// up, so one payroll can pay some people weekly and others monthly. The
+// value on the left is what the database stores.
+const PAY_FREQUENCIES = [
+  ['Weekly', 'Weekly'],
+  ['Biweekly', 'Every two weeks'],
+  ['Monthly', 'Monthly']
+];
+const payFrequencyLabel = value =>
+  (PAY_FREQUENCIES.find(([stored]) => stored === value) || [null, value || 'Weekly'])[1];
 const today = () => new Date().toISOString().slice(0, 10);
 
 const employeeCell = row => {
@@ -44,6 +55,7 @@ export const employeesScreen = resourceScreen({
     { label: 'Department', key: 'department' },
     { label: 'Position', key: 'position' },
     { label: 'Category', render: row => badge(row.employee_category) },
+    { label: 'Paid', render: row => badge(payFrequencyLabel(row.pay_frequency)) },
     { label: 'Status', render: row => badge(row.status) },
     { label: 'Hired', render: row => fmt.date(row.hire_date) },
     { label: 'Leave', align: 'right', render: row => `${Number(row.leave_balance || 0)} d` }
@@ -60,6 +72,10 @@ export const employeesScreen = resourceScreen({
     {
       name: 'employee_category', label: 'Payroll category', type: 'select', options: CATEGORIES,
       hint: 'Regular is paid hourly, trainees daily, Team Leader a fixed amount.'
+    },
+    {
+      name: 'pay_frequency', label: 'Paid', type: 'select', options: PAY_FREQUENCIES, value: 'Weekly',
+      hint: 'How often this person is paid. Payroll is generated per period for the people on that cadence, so weekly and monthly staff can sit in the same payroll.'
     },
     { name: 'hire_date', label: 'Hire date', type: 'date', value: today(), required: true },
     { name: 'employment_type', label: 'Employment type', value: 'Full Time' },
@@ -87,7 +103,8 @@ async function viewEmployee(row) {
   const lines = [
     ['Employee number', row.employee_no], ['Email', row.email], ['Phone', row.phone],
     ['Department', row.department], ['Position', row.position], ['Status', row.status],
-    ['Payroll category', row.employee_category], ['Hire date', fmt.date(row.hire_date)],
+    ['Payroll category', row.employee_category], ['Paid', payFrequencyLabel(row.pay_frequency)],
+    ['Hire date', fmt.date(row.hire_date)],
     ['Employment type', row.employment_type], ['Salary grade', row.salary_grade],
     ['Reference salary', fmt.money(row.salary)], ['Leave balance', `${row.leave_balance} days`],
     ['Reports to', fmt.name(employeeById(row.manager_id))],
@@ -238,6 +255,7 @@ export const recruitmentScreen = resourceScreen({
           { name: 'department', label: 'Department', type: 'select', options: departments(), required: true },
           { name: 'position', label: 'Position', value: row.position },
           { name: 'employee_category', label: 'Payroll category', type: 'select', options: CATEGORIES },
+          { name: 'pay_frequency', label: 'Paid', type: 'select', options: PAY_FREQUENCIES },
           { name: 'status', label: 'Employment status', type: 'select', options: employeeStatuses(), value: 'Probationary' },
           { name: 'hire_date', label: 'Hire date', type: 'date', value: today(), required: true },
           { name: 'employment_type', label: 'Employment type', value: 'Full Time' },

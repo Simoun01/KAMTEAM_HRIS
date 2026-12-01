@@ -252,6 +252,69 @@ export async function settingsScreen(container, { quiet = false } = {}) {
       }
     })) : null;
 
+    // --------------------------- payroll schedule ---------------------------
+    const payroll = settings.payroll || {};
+    const cadence = payroll.cadence || 'weekly';
+    const CADENCE_LABEL = { weekly: 'Weekly', biweekly: 'Every two weeks', monthly: 'Monthly' };
+    const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    const endsOn = Number.isInteger(payroll.week_ends_on) ? payroll.week_ends_on : 6;
+    const auto = payroll.auto_generate === true;
+    const grace = Number(payroll.generate_after_days ?? 1);
+
+    const payrollTools = editable ? el('div', { class: 'tools' }, el('button', {
+      class: 'btn btn-ghost btn-sm', type: 'button', text: 'Edit schedule',
+      onclick: async () => {
+        const values = await modal({
+          title: 'Payroll schedule',
+          description: 'Sets how long a payroll period is, and whether a finished period is generated on its own. '
+            + 'Each employee carries their own "Paid" tag on their record — weekly, fortnightly or monthly — and every '
+            + 'cadence in use is closed off on its own schedule. The pay period below is the default a new employee is given. '
+            + 'Generating creates Draft rows; nothing is paid or released automatically.',
+          submitLabel: 'Save',
+          fields: [
+            { name: 'cadence', label: 'Default pay period', type: 'select', required: true, value: cadence,
+              options: [['weekly', 'Weekly'], ['biweekly', 'Every two weeks'], ['monthly', 'Monthly']],
+              hint: 'What a new employee is tagged with. Change an individual on their own record.' },
+            { name: 'week_ends_on', label: 'Week ends on', type: 'select', value: String(endsOn),
+              options: DAYS.map((day, index) => [String(index), day]),
+              hint: 'Weekly and fortnightly periods only.' },
+            { name: 'anchor_date', label: 'Fortnight starts from', type: 'date',
+              value: payroll.anchor_date || '2026-01-04',
+              hint: "The first day of one fortnight. Every other fortnight is counted from it, so the cycle never drifts." },
+            { name: 'generate_after_days', label: 'Wait after the period ends (days)', type: 'number',
+              value: grace, min: 0, max: 14,
+              hint: 'Time for late attendance corrections before the rows are built.' },
+            { name: 'auto_generate', label: 'Generate each period automatically', type: 'checkbox', value: auto }
+          ]
+        });
+        if (!values) return;
+        try {
+          await api.put('/api/settings/payroll', {
+            value: {
+              cadence: values.cadence,
+              week_ends_on: Number(values.week_ends_on),
+              anchor_date: values.anchor_date,
+              generate_after_days: Number(values.generate_after_days),
+              auto_generate: values.auto_generate === true
+            }
+          });
+          toast('Payroll schedule saved', 'good');
+          settingsScreen(container);
+        } catch (error) { toastError(error); }
+      }
+    })) : null;
+
+    const payrollCard = card('Payroll schedule',
+      auto
+        ? 'Every cadence in use is closed off on its own schedule, as Draft rows. Nothing is released or paid without someone doing it.'
+        : 'Periods are generated when someone presses Generate payroll. Switch automatic generation on below to have each finished period built for you.',
+      el('div', { class: 'stat-grid' }, [
+        stat('Default pay period', CADENCE_LABEL[cadence] || cadence),
+        stat('Week ends on', cadence === 'monthly' ? 'End of month' : DAYS[endsOn]),
+        stat('Generated after', `${grace} day${grace === 1 ? '' : 's'}`),
+        stat('Automatic', auto ? 'On' : 'Off')
+      ]), payrollTools);
+
     const securitySettings = settings.security || {};
     const securityCard = card('Security policy', 'Enforced by the server and the database, not only displayed here.',
       el('div', { class: 'stat-grid' }, [
@@ -294,6 +357,7 @@ export async function settingsScreen(container, { quiet = false } = {}) {
           stat('Currency', company.currency || 'PHP'),
           stat('Approval workflow', company.approval_workflow || '—')
         ]), companyTools),
+      payrollCard,
       securityCard,
       ...listCards,
       card('Maintenance', 'Destructive operations', maintenance)

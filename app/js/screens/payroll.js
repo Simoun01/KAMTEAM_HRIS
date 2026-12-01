@@ -7,12 +7,15 @@ const today = () => new Date().toISOString().slice(0, 10);
 const thisMonth = () => today().slice(0, 7);
 const PAYROLL_STATUS = ['Draft', 'Ready', 'Sent to Finance', 'Paid', 'On Hold'];
 
+const PAID_LABEL = { Weekly: 'weekly', Biweekly: 'fortnightly', Monthly: 'monthly' };
+
 const employeeCell = row => {
   const employee = row.employee || employeeById(row.employee_id);
   if (!employee) return '—';
+  const paid = PAID_LABEL[row.pay_frequency || employee.pay_frequency];
   return el('div', { class: 'cell-person' }, [
     el('strong', { text: fmt.name(employee) }),
-    el('small', { text: `${employee.employee_no} · ${row.employee_category}` })
+    el('small', { text: `${employee.employee_no} · ${row.employee_category}${paid ? ` · paid ${paid}` : ''}` })
   ]);
 };
 
@@ -105,9 +108,12 @@ export const payrollScreen = resourceScreen({
     const tools = el('div', { class: 'inline-tools' }, [
       el('span', { class: 'muted', text: `Shown: base ${fmt.money(totals.base)} · overtime ${fmt.money(totals.overtime)} · net ${fmt.money(totals.net)}` })
     ]);
-    if (can('payroll', 'write') && can('attendance')) {
+    // Reading attendance is no longer needed to press this: the database
+    // reads it, under its own rules, so the permission that matters is the
+    // one for writing payroll.
+    if (can('payroll', 'write')) {
       tools.append(el('button', {
-        class: 'btn btn-ghost btn-sm', type: 'button', text: 'Generate from attendance',
+        class: 'btn btn-ghost btn-sm', type: 'button', text: 'Generate payroll',
         onclick: () => generateFromAttendance(reload)
       }));
     }
@@ -116,67 +122,62 @@ export const payrollScreen = resourceScreen({
 });
 
 /**
- * Builds payroll rows for a date range out of recorded attendance: on-site and
- * work-from-home hours, overtime, and paid days for trainees. The amounts are
- * still calculated by the database.
+ * Generates a payroll period.
+ *
+ * The work is done by the database in one statement: every employee on the
+ * books is covered — not only those with attendance — the amounts are
+ * computed by the payroll rules in force, and anyone who already has a live
+ * row for the period is skipped, so pressing this twice changes nothing.
+ *
+ * The dates and the label are filled in from the cadence set in Settings, so
+ * the period offered is the one the company actually pays on.
  */
 async function generateFromAttendance(reload) {
+  let period = null;
+  try {
+    ({ data: period } = await api.get('/api/payroll/period'));
+  } catch {
+    // The period is a convenience; without it the form still opens, just
+    // with the current month in the boxes.
+  }
+
   const values = await modal({
-    title: 'Generate payroll from attendance',
-    description: 'Reads attendance in the range and creates one Draft payroll row per employee with hours worked. Existing rows for the period are left alone.',
+    title: 'Generate payroll',
+    description: period
+      ? `Creates one Draft row per employee for ${period.label}, from the attendance recorded in the period. `
+        + 'Only the people paid on the chosen cadence are included, and anyone who already has a row '
+        + 'for the period is left alone — so this is safe to run again.'
+      : 'Creates one Draft row per employee from the attendance recorded in the range. '
+        + 'Anyone who already has a row for the period is left alone.',
     submitLabel: 'Generate',
     fields: [
-      { name: 'from', label: 'From date', type: 'date', required: true, value: today().slice(0, 8) + '01' },
-      { name: 'to', label: 'To date', type: 'date', required: true, value: today() },
-      { name: 'period', label: 'Payroll period label', required: true, value: thisMonth() }
+      { name: 'cadence', label: 'Pay these employees', type: 'select', value: '',
+        options: [
+          ['', 'Everyone, whatever their tag'],
+          ['weekly', 'Paid weekly'],
+          ['biweekly', 'Paid every two weeks'],
+          ['monthly', 'Paid monthly']
+        ],
+        hint: 'Each employee carries their own tag on their record. Pick one here to pay just that group.' },
+      { name: 'from', label: 'From date', type: 'date', required: true,
+        value: period?.period_start || today().slice(0, 8) + '01' },
+      { name: 'to', label: 'To date', type: 'date', required: true,
+        value: period?.period_end || today() },
+      { name: 'period', label: 'Payroll period label', required: true,
+        value: period?.label || thisMonth(),
+        hint: 'Set the default period length in Settings and this is filled in for you.' }
     ]
   });
   if (!values) return;
 
   try {
-    const { data } = await api.list('attendance', { from: values.from, to: values.to, limit: 1000 });
-    const perEmployee = new Map();
-    for (const row of data || []) {
-      const entry = perEmployee.get(row.employee_id) || {
-        onsite: 0, wfh: 0, overtime: 0, days: 0,
-        category: row.employee_category || employeeById(row.employee_id)?.employee_category || 'Regular'
-      };
-      const hours = Number(row.total_hours || 0);
-      if (row.work_state === 'Work From Home') entry.wfh += hours; else entry.onsite += hours;
-      entry.overtime += Number(row.overtime_hours || 0);
-      if (['Present', 'Late', 'Half Day'].includes(row.status)) entry.days += 1;
-      perEmployee.set(row.employee_id, entry);
-    }
-    if (!perEmployee.size) {
-      toast('No attendance found in that range', 'warn');
-      return;
-    }
-
-    let created = 0;
-    const problems = [];
-    for (const [employeeId, entry] of perEmployee) {
-      const payload = {
-        employee_id: employeeId,
-        period: values.period,
-        week_start: values.from,
-        week_end: values.to,
-        employee_category: entry.category,
-        onsite_hours_per_week: Number(entry.onsite.toFixed(2)),
-        wfh_hours_per_week: Number(entry.wfh.toFixed(2)),
-        overtime_hours: Number(entry.overtime.toFixed(2)),
-        trainee_paid_days: Math.min(7, entry.days),
-        status: 'Draft'
-      };
-      try {
-        await api.create('payroll', payload);
-        created += 1;
-      } catch (error) {
-        problems.push(`${fmt.name(employeeById(employeeId))}: ${error.message}`);
-      }
-    }
-    toast(`${created} payroll row(s) created${problems.length ? `, ${problems.length} skipped` : ''}`,
-      created ? 'good' : 'warn');
-    if (problems.length) console.info('[payroll] skipped rows:', problems);
+    const body = { from: values.from, to: values.to, period: values.period };
+    if (values.cadence) body.cadence = values.cadence;
+    const { data } = await api.post('/api/payroll/generate', body);
+    toast(data.created
+      ? `${data.created} payroll row(s) created for ${data.period}`
+      : `Nothing to create: ${data.rows_in_period} row(s) already cover ${data.period}`,
+    data.created ? 'good' : 'warn');
     reload();
   } catch (error) {
     toastError(error);

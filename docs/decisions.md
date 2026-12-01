@@ -273,3 +273,42 @@ a dialog is open or a cursor is in a field, so it never moves the ground
 under an edit. An Employee account is refused the feed — which modules the
 company has touched is not their business — so the portal re-reads its own
 dashboard on focus instead.
+
+## 2026-12-02 — Payroll generated in the database, on a per-employee cadence
+
+**Reason:** A payroll period existed only when somebody pressed "Generate from
+attendance", and that button did its work in the browser: it read attendance,
+grouped it in JavaScript and posted one row per employee, one request at a
+time. Close the tab halfway and the period was half finished; past a thousand
+attendance rows it quietly worked from a partial set; and an employee with no
+attendance — anyone on fixed pay — was left out of the period altogether. A
+missing row is far easier to overlook than a wrong one.
+
+**Decision:** The job moved into the database as one statement in one
+transaction. `app.generate_payroll_rows()` builds the period for every
+employee on the books, not only those with attendance, carries the last fixed
+amount forward for the categories paid that way, and skips anyone who already
+has a live row for the period — which is what makes it safe to run twice, and
+safe for a scheduler that may retry. The partial unique index on
+`(employee_id, period)` backs that up, so two runs racing produce no
+duplicates and no error.
+
+The cadence belongs to the employee, not the company: `employees.pay_frequency`
+is Weekly, Biweekly or Monthly, and a run pays only the people on the cadence
+it names. The setting in Settings is the default a new employee is given.
+`public.run_scheduled_payroll()` considers each cadence separately, so a
+Saturday closes the week for weekly staff while the monthly people are still
+mid-period, and skips a cadence nobody is tagged with.
+
+Two ways in, each deciding for itself who may ask: `public.generate_payroll()`
+checks the permission matrix, and `public.run_scheduled_payroll()` is granted
+to the service role alone — a signed-in user cannot reach it and so cannot
+generate payroll without the permission the manual route checks. The shared
+body in the `app` schema is granted to nobody.
+
+**Impact:** A daily Vercel cron calls `/api/scheduled/payroll` with
+`CRON_SECRET` as a bearer token, compared in constant time; with no secret
+configured the route refuses everyone, so the job cannot run half-configured.
+Most days the database answers "not due yet" and writes nothing. Automatic
+generation is off until someone turns it on, and it only ever creates Draft
+rows — releasing and paying stay manual.
