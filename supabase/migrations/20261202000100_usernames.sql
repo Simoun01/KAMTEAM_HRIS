@@ -40,6 +40,7 @@ alter table profiles alter column username set not null;
 
 -- Stored lower case so the regex below is unambiguous; citext makes the
 -- uniqueness and every lookup case-insensitive regardless.
+alter table profiles drop constraint if exists profiles_username_ck;
 alter table profiles add constraint profiles_username_ck
   check (username::text ~ '^[a-z0-9][a-z0-9._-]{2,39}$');
 
