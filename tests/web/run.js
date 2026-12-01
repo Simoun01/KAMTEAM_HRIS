@@ -720,11 +720,19 @@ test('frontend', 'the sidebar files every screen in exactly one section', () => 
     `these screens are in no section and would sit loose at the top: ${loose.join(', ')}`);
 
   // The four screens of one job belong together; that was the point.
-  const timeAndPay = /id: 'time-pay'[^}]+screens: \[([^\]]+)\]/.exec(groups);
+  const timeAndPay = /id: 'time-pay'[\s\S]*?screens: \[([^\]]+)\]/.exec(groups);
   assert.ok(timeAndPay, 'the time and pay section is missing');
   for (const id of ['attendance', 'leave', 'payroll', 'payroll-rules']) {
     assert.ok(timeAndPay[1].includes(`'${id}'`), `${id} should sit with the rest of payroll`);
   }
+
+  // What a first-time visitor sees: the daily work open, the rest a
+  // heading each. Opening all five would leave the list as long as it was.
+  const startsOpen = [...groups.matchAll(/id: '([^']+)'[\s\S]*?(?=\{ id: '|$)/g)]
+    .filter(entry => /open: true/.test(entry[0]))
+    .map(entry => entry[1]);
+  assert.deepStrictEqual(startsOpen, ['people', 'time-pay'],
+    'People and Time & pay should start open, and nothing else');
 });
 
 test('frontend', 'a section opens when it holds the screen you are on', () => {

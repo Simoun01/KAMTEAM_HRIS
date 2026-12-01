@@ -60,11 +60,20 @@ const available = () => SCREENS.filter(screen => !screen.module || can(screen.mo
  * would be a strange thing to do to it.
  */
 const NAV_GROUPS = [
-  { id: 'people', label: 'People', icon: '◍', screens: ['employees', 'recruitment', 'onboarding', 'performance'] },
-  { id: 'time-pay', label: 'Time & pay', icon: '▣', screens: ['attendance', 'leave', 'payroll', 'payroll-rules'] },
-  { id: 'workplace', label: 'Workplace', icon: '◫', screens: ['announcements', 'tasks', 'requests', 'documents'] },
-  { id: 'insight', label: 'Reporting', icon: '◱', screens: ['reports', 'audit'] },
-  { id: 'admin', label: 'Administration', icon: '⚙', screens: ['accounts', 'security', 'settings'] }
+  // `open` is what a first-time visitor sees. The two sections that carry
+  // the daily work start open; the rest are a heading each until wanted,
+  // which is the whole point of grouping them. After the first visit this
+  // gives way to whatever the person last left open.
+  { id: 'people', label: 'People', icon: '◍', open: true,
+    screens: ['employees', 'recruitment', 'onboarding', 'performance'] },
+  { id: 'time-pay', label: 'Time & pay', icon: '▣', open: true,
+    screens: ['attendance', 'leave', 'payroll', 'payroll-rules'] },
+  { id: 'workplace', label: 'Workplace', icon: '◫',
+    screens: ['announcements', 'tasks', 'requests', 'documents'] },
+  { id: 'insight', label: 'Reporting', icon: '◱',
+    screens: ['reports', 'audit'] },
+  { id: 'admin', label: 'Administration', icon: '⚙',
+    screens: ['accounts', 'security', 'settings'] }
 ];
 
 /** Which sections this person last left open. Their own browser's business. */
@@ -184,7 +193,7 @@ function buildNav() {
 
     const toggle = el('button', {
       type: 'button', class: 'nav-group-toggle', 'aria-expanded': 'false',
-      'aria-controls': items.id
+      'aria-controls': items.id, title: `Show or hide ${group.label}`
     }, [
       el('span', { class: 'nav-icon nav-chevron', text: '›', 'aria-hidden': 'true' }),
       el('span', { class: 'nav-group-label', text: group.label }),
@@ -196,10 +205,10 @@ function buildNav() {
     toggle.addEventListener('click', () => toggleGroup(section, section.dataset.open !== 'true'));
     host.append(section);
 
-    // First visit opens everything, so nothing is hidden from someone who
-    // does not yet know the sections exist. After that their own choice
-    // stands — except for the section holding the screen they are on.
-    const open = remembered ? remembered.has(group.id) : true;
+    // A first visit shows the sections marked open above; after that the
+    // person's own choice stands. Either way the section holding the screen
+    // they are on is open, or they would not be able to see where they are.
+    const open = remembered ? remembered.has(group.id) : Boolean(group.open);
     toggleGroup(section, open || group.screens.includes(current));
   }
 }
