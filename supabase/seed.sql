@@ -154,6 +154,14 @@ begin
   end loop;
 end $$;
 
+-- Re-running the seed restores the seeded accounts and clears their failed
+-- sign-in counters, so a stale lockout cannot prevent an account from being
+-- used after provisioning. Successful login history is kept.
+select public.reset_login_attempts('siedel1');
+select public.reset_login_attempts('siedel');
+select public.reset_login_attempts('michael');
+select public.reset_login_attempts('faith');
+
 insert into security_events (type, severity, actor_email, detail)
 select 'accounts_seeded', 'medium', 'system',
        jsonb_build_object('accounts', count(*), 'source', 'supabase/seed.sql')
