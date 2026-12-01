@@ -60,6 +60,9 @@ async function csrfToken() {
   return readCookie('hris_csrf') || issued;
 }
 
+/** Endpoints whose 401 means 'those credentials are wrong', not 'session lost'. */
+const NO_BOUNCE = ['/api/auth/session', '/api/auth/login', '/api/auth/logout', '/api/auth/csrf'];
+
 async function request(method, url, { body, raw = false, formData } = {}) {
   const headers = { Accept: 'application/json' };
   if (!['GET', 'HEAD'].includes(method)) headers['X-CSRF-Token'] = await csrfToken();
@@ -82,7 +85,17 @@ async function request(method, url, { body, raw = false, formData } = {}) {
     const message = errorMessage(payload, response.status);
     // A lost session should land on the sign-in page rather than show an error
     // the user cannot act on.
-    if (response.status === 401 && !url.includes('/api/auth/session')) {
+    //
+    // The sign-in calls themselves are excluded, because 401 is their normal
+    // answer: a wrong password is a 401, and bouncing on it reloaded the
+    // sign-in page with 'Your session ended' in place of 'Incorrect username
+    // or password', so a correct password typed afterwards was never seen.
+    // The page the person is already on is excluded for the same reason.
+    const path = url.split('?')[0];
+    const bounce = response.status === 401
+      && !NO_BOUNCE.includes(path)
+      && location.pathname !== '/login';
+    if (bounce) {
       const next = encodeURIComponent(location.pathname + location.search);
       location.replace(`/login?next=${next}&reason=expired`);
     }

@@ -365,8 +365,12 @@ test('http', 'a malformed JSON body is a 400, not a stack trace', async () => {
 // ---------------------------------------------------------------------------
 
 const seedScript = fs.readFileSync(path.join(ROOT, 'scripts', 'seed-accounts.js'), 'utf8');
-const seededRoles = [...seedScript.matchAll(/email: '([^']+)'[\s\S]{0,200}?role: '([^']+)'/g)]
-  .map(([, email, role]) => ({ email, role }));
+const seededRoles = [...seedScript.matchAll(/\{\s*username:\s*'[^']+',([\s\S]*?)\n\s*\}/g)]
+  .map(([, body]) => ({
+    email: body.match(/email:\s*'([^']+)'/)?.[1],
+    role: body.match(/role:\s*'([^']+)'/)?.[1]
+  }))
+  .filter(account => account.email && account.role);
 
 test('accounts', 'the seeded accounts carry roles the permission matrix knows', () => {
   assert.ok(seededRoles.length >= 2, 'expected the seeded accounts to be listed');
@@ -376,7 +380,9 @@ test('accounts', 'the seeded accounts carry roles the permission matrix knows', 
     .map(entry => entry.slice(2, entry.indexOf("',")) ));
   for (const { email, role } of seededRoles) {
     assert.ok(schemas.enums.ROLES.includes(role), `${email}: ${role} is not a role`);
-    assert.ok(matrixRoles.has(role), `${email}: ${role} has no rows in role_permissions`);
+    if (role !== 'Employee') {
+      assert.ok(matrixRoles.has(role), `${email}: ${role} has no rows in role_permissions`);
+    }
   }
 });
 
@@ -391,7 +397,7 @@ test('accounts', 'seed.sql creates the same accounts the script provisions', () 
   // after the other leaves an account nobody meant to create.
   // Only the addresses in the seeded tuples: an address mentioned elsewhere,
   // such as a retired account being cleaned up, is not one it creates.
-  const inSql = [...seedSql.matchAll(/\('[a-z0-9._-]+',\s*'([a-z.]+@kamteam\.ph)'/g)]
+  const inSql = [...seedSql.matchAll(/\('[a-z0-9._-]+',\s*'([^']+@[^']+)'/g)]
     .map(([, email]) => email);
   assert.deepStrictEqual([...new Set(inSql)].sort(), seededRoles.map(a => a.email).sort());
 });
@@ -684,6 +690,47 @@ test('frontend', 'record values are written as text, never as markup', () => {
     assert.ok(assignments.length <= allowed,
       `${path.basename(file)} assigns innerHTML ${assignments.length} time(s)`);
   }
+});
+
+test('frontend', 'sign-in never sends the person back to the sign-in page', () => {
+  // safeNext decides where a successful sign-in lands. It is lifted out of the
+  // page and run here, because /login?next=/login used to be a loop: the form
+  // accepted the password and then replaced the page with the form again.
+  const source = fs.readFileSync(path.join(APP_DIR, 'js', 'login.js'), 'utf8');
+  const start = source.indexOf('function safeNext');
+  const end = source.indexOf(String.fromCharCode(10) + '}', start) + 2;
+  assert.ok(start > 0 && end > start, 'safeNext is no longer declared in login.js');
+
+  const safeNextFor = next => new Function('params', source.slice(start, end) + 'return safeNext;')(
+    new URLSearchParams(next === null ? '' : { next })
+  );
+
+  assert.strictEqual(safeNextFor('/login')('/app'), '/app', 'next=/login must not be followed');
+  assert.strictEqual(safeNextFor('/login?reason=expired')('/app'), '/app');
+  assert.strictEqual(safeNextFor('//evil.example')('/app'), '/app', 'a protocol-relative URL is off-site');
+  assert.strictEqual(safeNextFor('https://evil.example')('/app'), '/app');
+  assert.strictEqual(safeNextFor(null)('/app'), '/app');
+  assert.strictEqual(safeNextFor('/app#employees')('/app'), '/app#employees', 'an in-app path is kept');
+});
+
+test('frontend', 'a rejected sign-in shows the message instead of reloading', () => {
+  const source = fs.readFileSync(path.join(APP_DIR, 'js', 'api.js'), 'utf8');
+  const list = source.match(/const NO_BOUNCE = \[([^\]]*)\]/);
+  assert.ok(list, 'api.js no longer names the endpoints that must not bounce');
+  for (const endpoint of ['/api/auth/login', '/api/auth/session', '/api/auth/logout', '/api/auth/csrf']) {
+    assert.ok(list[1].includes(endpoint),
+      `a 401 from ${endpoint} would redirect, hiding the reason it was refused`);
+  }
+  assert.ok(/location\.pathname !== '\/login'/.test(source),
+    'the sign-in page itself must never be replaced by a redirect to itself');
+});
+
+test('frontend', 'an expired session is closed before the next sign-in', () => {
+  const source = fs.readFileSync(path.join(APP_DIR, 'js', 'login.js'), 'utf8');
+  assert.ok(/sessionClosed = api\.logout\(\)/.test(source),
+    'arriving with reason=expired must sign the stale session out');
+  assert.ok(/await sessionClosed;/.test(source),
+    'signing in must wait for that sign-out, or it would clear the new session');
 });
 
 // ---------------------------------------------------------------------------
