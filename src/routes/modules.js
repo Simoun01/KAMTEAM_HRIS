@@ -370,6 +370,47 @@ payrollRules.post('/', writeLimiter, requirePermission('payroll_rules', 'write')
     res.status(201).json({ data });
   }));
 
+// A version corrected in place: its rates, note, or the date it starts.
+// Payroll is recalculated from whichever date is earlier, the old or the
+// new one, since moving a version later hands that stretch back to the
+// version before it.
+payrollRules.put('/:id', writeLimiter, requirePermission('payroll_rules', 'write'), requireUuidParam(),
+  validateBody(schemas.payrollRules), asyncRoute(async (req, res) => {
+    const { effective_from: effectiveFrom, note, categories } = req.body;
+    const existing = unwrap(
+      await req.auth.db.from('payroll_rule_versions').select('id, effective_from').eq('id', req.params.id).maybeSingle(),
+      'Could not load that rules version'
+    );
+    if (!existing) throw new HttpError(404, 'Rules version not found');
+    const clash = unwrap(
+      await req.auth.db.from('payroll_rule_versions').select('id')
+        .eq('effective_from', effectiveFrom).neq('id', req.params.id).maybeSingle(),
+      'Could not check the effective date'
+    );
+    if (clash) throw new HttpError(409, 'Another rate version already starts on that date. Edit that one, or pick another date.');
+
+    const data = unwrap(
+      await req.auth.db.from('payroll_rule_versions')
+        .update({ effective_from: effectiveFrom, note, categories })
+        .eq('id', req.params.id).select('*').maybeSingle(),
+      'Could not save the compensation rules'
+    );
+    if (!data) throw new HttpError(403, 'You cannot edit the compensation rules');
+
+    const from = existing.effective_from < effectiveFrom ? existing.effective_from : effectiveFrom;
+    const { error } = await req.auth.db.from('payroll')
+      .update({ updated_at: new Date().toISOString() })
+      .is('archived_at', null)
+      .or(`week_end.gte.${from},week_end.is.null`);
+    if (error) {
+      return res.status(207).json({
+        data,
+        warning: 'The rules were saved, but existing payroll rows could not be recalculated: ' + error.message
+      });
+    }
+    res.json({ data });
+  }));
+
 payrollRules.delete('/:id', writeLimiter, requirePermission('payroll_rules', 'delete'), requireUuidParam(),
   asyncRoute(async (req, res) => {
     const versions = unwrap(

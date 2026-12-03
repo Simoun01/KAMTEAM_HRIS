@@ -887,8 +887,12 @@ export async function payrollRulesScreen(container, { quiet = false } = {}) {
       { label: 'Saved by', render: row => `${row.created_by_email || 'system'}${row.created_at ? ' · ' + fmt.date(row.created_at) : ''}` },
       {
         label: '', align: 'right',
-        render: row => (can('payroll_rules', 'delete') && versions.length > 1
-          ? el('button', {
+        render: row => el('div', { class: 'row-actions' }, [
+          can('payroll_rules', 'write') ? el('button', {
+            class: 'btn btn-sm btn-ghost', type: 'button', text: 'Edit',
+            onclick: () => openRulesForm(row, container, { edit: true })
+          }) : null,
+          can('payroll_rules', 'delete') && versions.length > 1 ? el('button', {
             class: 'btn btn-sm btn-danger', type: 'button', text: 'Delete',
             onclick: async () => {
               const ok = await confirmAction({
@@ -903,8 +907,8 @@ export async function payrollRulesScreen(container, { quiet = false } = {}) {
                 payrollRulesScreen(container);
               } catch (error) { toastError(error); }
             }
-          })
-          : el('span'))
+          }) : null
+        ])
       }
     ], [...versions].reverse(), { empty: 'No versions yet.' });
 
@@ -925,20 +929,27 @@ const stat = (label, value) => el('div', { class: 'stat' }, [
   el('strong', { class: 'stat-value', text: String(value) })
 ]);
 
-async function openRulesForm(current, container) {
+/**
+ * The rate form. A new version starts from the rates in force; editing
+ * opens the chosen version with its own date, note and rates.
+ */
+async function openRulesForm(current, container, { edit = false } = {}) {
   const base = current?.categories || {};
   const regular = base.Regular || {};
   const bTrainee = base['B-Trainee'] || {};
   const pTrainee = base['P-Trainee'] || {};
 
   const values = await modal({
-    title: 'New compensation rate version',
-    description: 'These rates take effect on the date you choose. Earlier periods keep the rates they were paid with.',
-    submitLabel: 'Save version',
+    title: edit ? `Edit rate version from ${fmt.date(current.effective_from)}` : 'New compensation rate version',
+    description: edit
+      ? 'Your changes replace this version. Live payroll rows in the periods it covers are recalculated; rows in other periods keep their rates.'
+      : 'These rates take effect on the date you choose. Earlier periods keep the rates they were paid with.',
+    submitLabel: edit ? 'Save changes' : 'Save version',
     wide: true,
     fields: [
-      { name: 'effective_from', label: 'Effective from', type: 'date', required: true, value: today() },
-      { name: 'note', label: 'Note', placeholder: 'Reason for the change' },
+      { name: 'effective_from', label: 'Effective from', type: 'date', required: true,
+        value: edit ? current.effective_from : today() },
+      { name: 'note', label: 'Note', placeholder: 'Reason for the change', value: edit ? current.note || '' : '' },
       { type: 'section', label: 'Regular — paid by the hour' },
       { name: 'onsite_rate', label: 'On-site rate per hour', type: 'number', step: '0.01', min: '0', required: true, value: regular.onsite_rate ?? 75 },
       { name: 'wfh_rate', label: 'Work-from-home rate per hour', type: 'number', step: '0.01', min: '0', required: true, value: regular.wfh_rate ?? 18.75 },
@@ -985,8 +996,11 @@ async function openRulesForm(current, container) {
   };
 
   try {
-    const result = await api.post('/api/payroll-rules', payload);
-    toast(result?.warning || 'Rate version saved; live payroll recalculated', result?.warning ? 'warn' : 'good');
+    const result = edit
+      ? await api.put(`/api/payroll-rules/${current.id}`, payload)
+      : await api.post('/api/payroll-rules', payload);
+    toast(result?.warning || (edit ? 'Rate version updated; live payroll recalculated' : 'Rate version saved; live payroll recalculated'),
+      result?.warning ? 'warn' : 'good');
     payrollRulesScreen(container);
   } catch (error) {
     toastError(error);

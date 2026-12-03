@@ -1165,6 +1165,17 @@ test('frontend', 'no inline script or inline handler, so the strict CSP holds', 
   }
 });
 
+test('frontend', 'a compensation rate version can be edited, not only replaced', () => {
+  const routes = fs.readFileSync(path.join(ROOT, 'src', 'routes', 'modules.js'), 'utf8');
+  assert.ok(/payrollRules\.put\('\/:id'[\s\S]*?validateBody\(schemas\.payrollRules\)/.test(routes),
+    'PUT /api/payroll-rules/:id should validate with the same schema as a new version');
+  assert.ok(/create policy payroll_rules_update on payroll_rule_versions\s+for update/.test(sql),
+    'without an update policy every edit is refused by row-level security');
+  const screen = fs.readFileSync(path.join(APP_DIR, 'js', 'screens', 'payroll.js'), 'utf8');
+  assert.ok(screen.includes("openRulesForm(row, container, { edit: true })"), 'each version needs an Edit button');
+  assert.ok(screen.includes('api.put(`/api/payroll-rules/${current.id}`'), 'editing must update the version, not add one');
+});
+
 test('frontend', 'no Supabase key or client reaches the browser', () => {
   for (const file of frontendFiles) {
     const source = fs.readFileSync(file, 'utf8');
