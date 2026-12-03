@@ -16,7 +16,14 @@ const optionalDate = () => z.union([date(), z.literal(''), z.null()]).transform(
 const clock = () => z.union([z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use a 24-hour time such as 08:30'), z.literal('')]);
 
 const EMPLOYEE_STATUS = ['Active', 'On Leave', 'Probationary', 'Resigned', 'Terminated', 'Contractual', 'Intern'];
+// The categories the system ships with. HR can add more on the
+// Compensation rules screen, so an employee's category is any name the
+// rules define; the database checks it against them.
 const EMPLOYEE_CATEGORY = ['Regular', 'B-Trainee', 'P-Trainee', 'Team Leader'];
+const categoryName = () => z.string().trim()
+  .min(1, 'Give the category a name').max(40, 'Keep the name to 40 characters')
+  .regex(/^[\p{L}\p{N}][\p{L}\p{N} .&'()\/-]*$/u,
+    "Use letters, numbers, spaces and . & ' ( ) / - only, starting with a letter or number");
 // How often this person is paid. It decides which generation run picks
 // them up, so one payroll can pay some people weekly and others monthly.
 const PAY_FREQUENCY = ['Weekly', 'Biweekly', 'Monthly'];
@@ -79,7 +86,7 @@ const employee = z.strictObject({
   department: requiredText(80),
   position: text(120).default(''),
   status: z.enum(EMPLOYEE_STATUS).default('Active'),
-  employee_category: z.enum(EMPLOYEE_CATEGORY).default('Regular'),
+  employee_category: categoryName().default('Regular'),
   pay_frequency: z.enum(PAY_FREQUENCY).default('Weekly'),
   hire_date: date(),
   employment_type: text(60).default('Full Time'),
@@ -145,7 +152,7 @@ const payroll = z.strictObject({
   period: requiredText(40),
   week_start: optionalDate(),
   week_end: optionalDate(),
-  employee_category: z.enum(EMPLOYEE_CATEGORY).optional(),
+  employee_category: categoryName().optional(),
   wfh_hours_per_week: z.coerce.number().min(0).max(168).default(0),
   onsite_hours_per_week: z.coerce.number().min(0).max(168).default(0),
   overtime_hours: z.coerce.number().min(0).max(168).default(0),
@@ -171,29 +178,25 @@ const payrollCategory = z.discriminatedUnion('type', [
     wfh_weekdays_only: z.coerce.boolean().default(true), overtime_enabled: z.coerce.boolean().default(true)
   }),
   z.strictObject({
-    type: z.literal('daily'), label: text(60), description: text(200).default(''),
+    type: z.literal('daily'), label: text(60).default(''), description: text(200).default(''),
     daily_rate: money(), max_paid_days: z.coerce.number().int().min(0).max(7),
     weekdays_only: z.coerce.boolean().default(true), onsite_only: z.coerce.boolean().default(true)
   }),
   z.strictObject({
-    type: z.literal('manual'), label: text(60), description: text(200).default('')
+    type: z.literal('manual'), label: text(60).default(''), description: text(200).default('')
   })
 ]);
 
 const payrollRules = z.strictObject({
   effective_from: date(),
   note: text(200).default(''),
-  categories: z.strictObject({
-    'Regular': payrollCategory,
-    'B-Trainee': payrollCategory,
-    'P-Trainee': payrollCategory,
-    'Team Leader': payrollCategory
-  })
-}).refine(v => v.categories.Regular.type === 'hourly'
-  && v.categories['B-Trainee'].type === 'daily'
-  && v.categories['P-Trainee'].type === 'daily'
-  && v.categories['Team Leader'].type === 'manual',
-  { message: 'Each category keeps its formula type: Regular hourly, trainees daily, Team Leader manual', path: ['categories'] });
+  // Any number of categories, each paid by the hour, by the day or a fixed
+  // amount. Regular stays: it is what a new employee is paid as.
+  categories: z.record(categoryName(), payrollCategory)
+    .refine(c => Object.keys(c).length <= 40, 'Keep it to 40 categories')
+    .refine(c => Boolean(c.Regular), 'The Regular category cannot be removed')
+    .transform(c => Object.fromEntries(Object.entries(c).map(([name, rule]) => [name, { ...rule, label: name }])))
+});
 
 const document = z.strictObject({
   title: requiredText(200),
@@ -270,6 +273,15 @@ const accountPasswordReset = z.strictObject({ password: password(), must_change_
 const leaveDecision = z.strictObject({ status: z.enum(['Approved', 'Rejected', 'Cancelled']), note: text(500).default('') });
 const payrollRelease = z.strictObject({ release: z.coerce.boolean().default(true) });
 /** Sets the status of every live row in one batch, optionally only those in one status now. */
+const departmentLabel = () => z.string().trim()
+  .min(1, 'Give the department a name').max(80, 'Keep the name to 80 characters');
+const departmentName = z.strictObject({ name: departmentLabel() });
+const departmentRename = z.strictObject({ from: departmentLabel(), to: departmentLabel() });
+const departmentAssign = z.strictObject({
+  name: departmentLabel(),
+  employee_ids: z.array(uuid()).max(1000)
+});
+
 const payrollBatchStatus = z.strictObject({
   period: text(40).min(1),
   status: z.enum(PAYROLL_STATUS),
@@ -318,6 +330,6 @@ module.exports = {
   password, username, login, changePassword, employee, attendance, leave, applicant, onboarding,
   payroll, payrollRules, document, performance, announcement, task,
   portalClockIn, portalLeave, portalRequest, portalTask,
-  account, accountUpdate, accountPasswordReset, leaveDecision, payrollRelease, payrollBatchStatus, payrollGenerate,
+  account, accountUpdate, accountPasswordReset, leaveDecision, payrollRelease, payrollBatchStatus, departmentName, departmentRename, departmentAssign, payrollGenerate,
   portalRequestDecision, archiveAction, moduleReset, settingUpdate, listQuery
 };

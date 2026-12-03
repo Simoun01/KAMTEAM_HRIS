@@ -3,7 +3,7 @@ import { el, clear, modal, toast, toastError, fmt } from './ui.js';
 import { state, loadSession, loadReferenceData, can } from './state.js';
 import { overviewScreen, reportsScreen } from './screens/overview.js';
 import {
-  employeesScreen, attendanceScreen, leaveScreen, recruitmentScreen, onboardingScreen,
+  employeesScreen, departmentsScreen, attendanceScreen, leaveScreen, recruitmentScreen, onboardingScreen,
   performanceScreen, announcementsScreen, tasksScreen, documentsScreen, portalRequestsScreen
 } from './screens/hr.js';
 import { payrollScreen, payrollRowsScreen, payrollReportScreen, payrollRulesScreen } from './screens/payroll.js';
@@ -25,6 +25,7 @@ const SCREENS = [
     watches: ['employees', 'attendance', 'leave', 'applicants', 'payroll',
               'tasks', 'portal_requests', 'documents', 'announcements'] },
   { id: 'employees', label: 'Employees', icon: '◍', module: 'employees', render: employeesScreen },
+  { id: 'departments', label: 'Departments', icon: '◍', module: 'employees', render: departmentsScreen, parent: 'employees' },
   { id: 'attendance', label: 'Attendance', icon: '◷', module: 'attendance', render: attendanceScreen },
   { id: 'leave', label: 'Leave', icon: '◎', module: 'leave', render: leaveScreen },
   { id: 'recruitment', label: 'Recruitment', icon: '◈', module: 'applicants', render: recruitmentScreen },

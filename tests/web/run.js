@@ -145,7 +145,7 @@ test('schemas', 'leave rejects an end date before the start', () => {
   assert.ok(schemas.leave.safeParse({ ...base, end_date: '2026-12-12', days: 3 }).success);
 });
 
-test('schemas', 'compensation rules keep each category formula type', () => {
+test('schemas', 'HR can add pay categories, but Regular must stay', () => {
   const categories = {
     'Regular': { type: 'hourly', label: 'Regular', onsite_rate: 75, wfh_rate: 18.75, overtime_rate: 40 },
     'B-Trainee': { type: 'daily', label: 'B-Trainee', daily_rate: 150, max_paid_days: 5 },
@@ -153,8 +153,23 @@ test('schemas', 'compensation rules keep each category formula type', () => {
     'Team Leader': { type: 'manual', label: 'Team Leader' }
   };
   assert.ok(schemas.payrollRules.safeParse({ effective_from: '2026-12-01', categories }).success);
-  const swapped = { ...categories, 'Regular': { type: 'manual', label: 'Regular' } };
-  assert.strictEqual(schemas.payrollRules.safeParse({ effective_from: '2026-12-01', categories: swapped }).success, false);
+  const custom = { ...categories, 'Project-based': { type: 'daily', daily_rate: 500, max_paid_days: 6 } };
+  const parsed = schemas.payrollRules.safeParse({ effective_from: '2026-12-01', categories: custom });
+  assert.ok(parsed.success, 'a category HR names should be accepted');
+  assert.strictEqual(parsed.data.categories['Project-based'].label, 'Project-based', 'the label follows the name');
+  const { Regular, ...withoutRegular } = categories;
+  assert.strictEqual(schemas.payrollRules.safeParse({ effective_from: '2026-12-01', categories: withoutRegular }).success, false,
+    'Regular is what a new employee is paid as, so it cannot be removed');
+  assert.strictEqual(schemas.payrollRules.safeParse({
+    effective_from: '2026-12-01', categories: { ...categories, '<b>x</b>': { type: 'manual' } }
+  }).success, false, 'a category name is plain words');
+  assert.strictEqual(schemas.payrollRules.safeParse({
+    effective_from: '2026-12-01', categories: { ...categories, Weekly: { type: 'monthly' } }
+  }).success, false, 'only the three pay methods exist');
+  assert.ok(schemas.employee.safeParse({
+    employee_no: 'EMP-1', first_name: 'A', last_name: 'B', email: 'a@b.com', department: 'IT',
+    hire_date: '2026-01-01', employee_category: 'Project-based'
+  }).success, 'an employee can be put in a category HR made');
 });
 
 test('schemas', 'an Employee account must be linked to an employee record', () => {
@@ -1173,7 +1188,29 @@ test('frontend', 'a compensation rate version can be edited, not only replaced',
     'without an update policy every edit is refused by row-level security');
   const screen = fs.readFileSync(path.join(APP_DIR, 'js', 'screens', 'payroll.js'), 'utf8');
   assert.ok(screen.includes("openRulesForm(row, container, { edit: true })"), 'each version needs an Edit button');
-  assert.ok(screen.includes('api.put(`/api/payroll-rules/${current.id}`'), 'editing must update the version, not add one');
+  assert.ok(screen.includes('api.put(`/api/payroll-rules/${id}`'), 'editing must update the version, not add one');
+});
+
+test('migrations', 'pay categories are names in the rules, not a fixed list', () => {
+  assert.ok(/drop type if exists employee_category/.test(sql), 'the fixed enum should be gone');
+  assert.ok(/create trigger employees_check_category/.test(sql), 'an employee category must be one the rules define');
+  assert.ok(/new\.pay_basis :=/.test(sql), 'each payroll row records how it was calculated');
+  const routes = fs.readFileSync(path.join(ROOT, 'src', 'routes', 'modules.js'), 'utf8');
+  assert.ok(routes.includes("payrollRules.get('/categories'"), 'forms need the category list');
+  assert.ok(routes.includes('assertCategoriesInUseKept'), 'a category still in use may not be dropped');
+});
+
+test('frontend', 'HR keeps the departments: add, rename, remove and tag', () => {
+  const routes = fs.readFileSync(path.join(ROOT, 'src', 'routes', 'modules.js'), 'utf8');
+  for (const route of ["departments.post('/',", "departments.post('/rename'", "departments.post('/remove'", "departments.post('/assign'"]) {
+    assert.ok(routes.includes(route), `missing ${route}`);
+  }
+  assert.ok(/departments\.post\('\/rename'[\s\S]*?\.update\(\{ department: to \}\)\.eq\('department', from\)/.test(routes),
+    'a rename should move everyone in the old department');
+  assert.ok(!/departments\.[a-z]+\([^)]*requirePermission\('settings'/.test(routes),
+    'HR keeps departments with the employees permission, not settings');
+  const app = fs.readFileSync(path.join(APP_DIR, 'js', 'app.js'), 'utf8');
+  assert.ok(/id: 'departments'[^\n]*parent: 'employees'/.test(app), 'Departments sits under Employees');
 });
 
 test('frontend', 'no Supabase key or client reaches the browser', () => {

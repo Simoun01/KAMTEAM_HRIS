@@ -64,7 +64,8 @@ const TOPICS = [
     intro: 'The staff directory, and the record everything else points at. An employee must exist here before they can have attendance, leave, payroll or documents.',
     steps: [
       'Press "+ Add employee" and fill in the form. Employee number, name, email, department and hire date are required.',
-      'Set the Payroll category carefully — Regular, B-Trainee, P-Trainee or Team Leader. It decides how that person\'s pay is calculated.',
+      'Set the Payroll category carefully. It decides how that person\'s pay is calculated. New categories are added under Compensation rules.',
+      'Press "Departments" to add, rename or remove departments, and to tag several people with a department at once. Renaming a department moves everyone in it.',
       'Use "Reports to" to record who manages them.',
       'Press "View" on a row to see the full record on one page without opening the edit form.',
       'When someone leaves, change their Employment status (Resigned or Terminated), or Archive the record to take it out of the active lists.'
@@ -223,12 +224,14 @@ const TOPICS = [
     title: 'Compensation rules',
     intro: 'The rates payroll is calculated from. They are dated: each version applies to the periods from its start date onward, so old payroll stays correct.',
     steps: [
-      'The panel at the top shows the rates currently in force.',
-      'To change a rate, press "+ New rate version" — do not edit history.',
-      'Set the date it takes effect from, then the on-site, work-from-home and overtime rates for Regular staff, and the daily rates and maximum paid days for B-Trainee and P-Trainee.',
+      'The panel at the top shows every pay category and the rates currently in force.',
+      'To add your own category, press "+ New pay category": name it, choose whether it is paid by the hour, by the day or a fixed amount, then set its rates. It can then be chosen on an employee.',
+      'To change rates from a date onward, press "+ New rate version". To correct a mistake in a version, press Edit on it.',
       'Add a note saying why it changed. Save.'
     ],
     buttons: [
+      ['+ New pay category', 'Creates a category with its own name, pay method and rates. Regular cannot be removed; any other category can be taken out of a version once nobody is in it.'],
+      ['Edit', 'Corrects a version in place. Live payroll in the periods it covers is recalculated.'],
       ['+ New rate version', 'Adds a rate set that applies from a chosen date forward. The previous version stays and keeps covering earlier periods.'],
       ['Delete', 'Removes a rate version. Payroll in periods it covered is recalculated using the version before it — so use this only to undo a mistake.']
     ],

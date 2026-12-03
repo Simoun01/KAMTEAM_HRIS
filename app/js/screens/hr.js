@@ -1,17 +1,19 @@
 import { api } from '../api.js';
 import { resourceScreen } from '../resource.js';
-import { el, fmt, badge, modal, toast, toastError, card, table, clear, spinner } from '../ui.js';
+import { el, fmt, badge, modal, toast, toastError, card, table, clear, spinner, confirmAction } from '../ui.js';
 import { splitHours, hoursHint } from '../hours.js';
-import { can, employeeOptions, employeeById, setting } from '../state.js';
+import {
+  can, employeeOptions, employeeById, setting, state, loadReferenceData,
+  payCategoryOptions, departmentNames
+} from '../state.js';
 
-const departments = () => setting('departments', []);
+const departments = () => departmentNames();
 const employeeStatuses = () => setting('employee_statuses',
   ['Active', 'On Leave', 'Probationary', 'Resigned', 'Terminated', 'Contractual', 'Intern']);
 const leaveTypes = () => setting('leave_types',
   ['Vacation Leave', 'Sick Leave', 'Emergency Leave', 'Maternity Leave', 'Paternity Leave', 'Unpaid Leave']);
 const documentCategories = () => setting('document_categories',
   ['Contract', 'Government ID', 'Certificate', 'Payslip', 'Policy', 'Memo', 'Clearance', 'General']);
-const CATEGORIES = ['Regular', 'B-Trainee', 'P-Trainee', 'Team Leader'];
 
 // How often this person is paid. It decides which generation run picks them
 // up, so one payroll can pay some people weekly and others monthly. The
@@ -71,8 +73,8 @@ export const employeesScreen = resourceScreen({
     { name: 'position', label: 'Position' },
     { name: 'status', label: 'Employment status', type: 'select', options: employeeStatuses() },
     {
-      name: 'employee_category', label: 'Payroll category', type: 'select', options: CATEGORIES,
-      hint: 'Regular is paid hourly, trainees daily, Team Leader a fixed amount.'
+      name: 'employee_category', label: 'Payroll category', type: 'select', options: payCategoryOptions(),
+      hint: 'Decides how pay is calculated. Add your own categories under Compensation rules.'
     },
     {
       name: 'pay_frequency', label: 'Paid', type: 'select', options: PAY_FREQUENCIES, value: 'Weekly',
@@ -93,12 +95,125 @@ export const employeesScreen = resourceScreen({
   beforeTable(container) {
     container.append(el('div', { class: 'inline-tools' }, [
       el('button', {
+        class: 'btn btn-ghost btn-sm', type: 'button', text: 'Departments',
+        onclick: () => { location.hash = '#departments'; }
+      }),
+      el('button', {
         class: 'btn btn-ghost btn-sm', type: 'button', text: 'Export CSV',
         onclick: () => { location.href = '/api/employees/export/csv'; }
       })
     ]));
   }
 });
+
+// ------------------------------ departments ----------------------------
+// Kept by HR: add, rename (everyone in it moves with the name), remove an
+// empty one, and tag people with one.
+
+export async function departmentsScreen(container, { quiet = false } = {}) {
+  if (!quiet) clear(container).append(spinner());
+  try {
+    const [{ data: list }] = await Promise.all([
+      api.get('/api/departments'),
+      loadReferenceData({ force: true })
+    ]);
+    const editable = can('employees', 'write');
+    const refresh = () => departmentsScreen(container, { quiet: true });
+
+    const run = async (work, done) => {
+      try {
+        const result = await work();
+        toast(done(result?.data || {}), 'good');
+      } catch (error) { toastError(error); }
+      refresh();
+    };
+
+    const add = async () => {
+      const values = await modal({
+        title: 'Add a department',
+        submitLabel: 'Add department',
+        fields: [{ name: 'name', label: 'Department name', required: true, maxlength: 80 }]
+      });
+      if (values) run(() => api.post('/api/departments', { name: values.name }), d => `${d.name} added`);
+    };
+
+    const rename = async row => {
+      const values = await modal({
+        title: `Rename ${row.name}`,
+        description: row.employees
+          ? `The ${row.employees} employee(s) in ${row.name} move to the new name with it.`
+          : 'Nobody is in this department yet.',
+        submitLabel: 'Rename',
+        fields: [{ name: 'to', label: 'New name', required: true, maxlength: 80, value: row.name }]
+      });
+      if (!values || values.to.trim() === row.name) return;
+      run(() => api.post('/api/departments/rename', { from: row.name, to: values.to }),
+        d => `Renamed to ${d.to}${d.employees ? `; ${d.employees} employee(s) moved` : ''}`);
+    };
+
+    const remove = async row => {
+      const ok = await confirmAction({
+        title: `Remove ${row.name}?`,
+        message: 'It is taken off the list. Records that mention it keep the name.',
+        confirmLabel: 'Remove department'
+      });
+      if (ok) run(() => api.post('/api/departments/remove', { name: row.name }), d => `${d.name} removed`);
+    };
+
+    // One tick box per person: ticked is in this department. Unticking does
+    // not move anyone out, since everyone has to be in some department;
+    // tag them with the other one instead.
+    const tag = async row => {
+      const people = state.employees.filter(e => !e.archived_at);
+      if (!people.length) { toast('There are no employees to tag yet', 'warn'); return; }
+      const values = await modal({
+        title: `Tag employees with ${row.name}`,
+        description: 'Tick everyone who belongs in this department. Their current department is shown beside the name. '
+          + 'To take someone out, tag them with their new department.',
+        submitLabel: 'Save tags',
+        wide: true,
+        fields: people.map(person => ({
+          name: person.id, type: 'checkbox',
+          label: `${person.last_name}, ${person.first_name} (${person.employee_no})${person.department && person.department !== row.name ? ` — now ${person.department}` : ''}`,
+          value: person.department === row.name
+        }))
+      });
+      if (!values) return;
+      const ids = people.filter(p => values[p.id] && p.department !== row.name).map(p => p.id);
+      if (!ids.length) { toast('Nobody new to tag', 'info'); return; }
+      run(() => api.post('/api/departments/assign', { name: row.name, employee_ids: ids }),
+        d => `${d.changed} employee(s) tagged ${d.name}`);
+    };
+
+    const tools = el('div', { class: 'tools' }, [
+      el('button', { class: 'btn btn-ghost', type: 'button', text: '‹ Employees', onclick: () => { location.hash = '#employees'; } }),
+      editable ? el('button', { class: 'btn btn-primary', type: 'button', text: '+ Add department', onclick: add }) : null
+    ]);
+
+    const rows = table([
+      { label: 'Department', render: row => el('div', { class: 'cell-person' }, [
+        el('strong', { text: row.name }),
+        row.listed ? null : el('small', { class: 'muted', text: 'on an employee but not in the list — rename or tag to keep it' })
+      ]) },
+      { label: 'Employees', align: 'right', render: row => String(row.employees) },
+      {
+        label: '', align: 'right',
+        render: row => (editable ? el('div', { class: 'row-actions' }, [
+          el('button', { class: 'btn btn-sm btn-ghost', type: 'button', text: 'Tag employees', onclick: () => tag(row) }),
+          el('button', { class: 'btn btn-sm btn-ghost', type: 'button', text: 'Rename', onclick: () => rename(row) }),
+          row.employees ? null : el('button', { class: 'btn btn-sm btn-danger', type: 'button', text: 'Remove', onclick: () => remove(row) })
+        ]) : el('span'))
+      }
+    ], list, { empty: 'No departments yet. Add the first one.' });
+
+    clear(container).append(card('Departments',
+      'The departments an employee can be filed under. Renaming one moves everyone in it; a department with people in it cannot be removed.',
+      rows, tools));
+  } catch (error) {
+    if (quiet) return;
+    clear(container).append(el('p', { class: 'form-error', text: error.message }));
+  }
+}
 
 async function viewEmployee(row) {
   const lines = [
@@ -269,7 +384,7 @@ export const recruitmentScreen = resourceScreen({
           { name: 'phone', label: 'Phone', value: row.phone },
           { name: 'department', label: 'Department', type: 'select', options: departments(), required: true },
           { name: 'position', label: 'Position', value: row.position },
-          { name: 'employee_category', label: 'Payroll category', type: 'select', options: CATEGORIES },
+          { name: 'employee_category', label: 'Payroll category', type: 'select', options: payCategoryOptions() },
           { name: 'pay_frequency', label: 'Paid', type: 'select', options: PAY_FREQUENCIES },
           { name: 'status', label: 'Employment status', type: 'select', options: employeeStatuses(), value: 'Probationary' },
           { name: 'hire_date', label: 'Hire date', type: 'date', value: today(), required: true },

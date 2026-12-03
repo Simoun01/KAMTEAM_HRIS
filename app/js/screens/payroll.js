@@ -1,7 +1,12 @@
 import { api } from '../api.js';
 import { resourceScreen } from '../resource.js';
 import { el, fmt, badge, modal, toast, toastError, card, table, clear, spinner, confirmAction, stat as statTile } from '../ui.js';
-import { can, employeeOptions, employeeById, setting, state } from '../state.js';
+import {
+  can, employeeOptions, employeeById, setting, state, loadReferenceData, payBasisOf, PAY_BASIS_LABEL
+} from '../state.js';
+
+/** How a payroll row was calculated, as the database recorded it. */
+const basisOfRow = row => row?.pay_basis || payBasisOf(row?.employee_category);
 
 const today = () => new Date().toISOString().slice(0, 10);
 const thisMonth = () => today().slice(0, 7);
@@ -50,9 +55,9 @@ const ROWS_SPEC = {
     {
       label: 'Inputs',
       render: row => el('small', {
-        class: 'muted', text: row.employee_category === 'Team Leader'
+        class: 'muted', text: basisOfRow(row) === 'manual'
           ? `fixed ${fmt.money(row.manual_fixed_amount)}`
-          : row.employee_category.endsWith('Trainee')
+          : basisOfRow(row) === 'daily'
             ? `${row.trainee_paid_days} day(s) @ ${fmt.money(row.trainee_daily_rate)}`
             : `${row.onsite_hours_per_week}h on-site @ ${fmt.money(row.onsite_rate_per_hour)}, ${row.wfh_hours_per_week}h WFH @ ${fmt.money(row.wfh_rate_per_hour)}, ${row.overtime_hours}h OT @ ${fmt.money(row.overtime_rate_per_hour)}`
       })
@@ -77,8 +82,8 @@ const ROWS_SPEC = {
       { name: 'onsite_hours_per_week', label: 'On-site hours', type: 'number', step: '0.01', min: '0', value: 0 },
       { name: 'wfh_hours_per_week', label: 'Work-from-home hours', type: 'number', step: '0.01', min: '0', value: 0 },
       { name: 'overtime_hours', label: 'Overtime hours', type: 'number', step: '0.01', min: '0', value: 0 },
-      { name: 'trainee_paid_days', label: 'Trainee paid days', type: 'number', min: '0', max: '7', value: 0, hint: 'Used for B-Trainee and P-Trainee' },
-      { name: 'manual_fixed_amount', label: 'Fixed amount', type: 'number', step: '0.01', min: '0', value: 0, hint: 'Used for Team Leader' },
+      { name: 'trainee_paid_days', label: 'Trainee paid days', type: 'number', min: '0', max: '7', value: 0, hint: 'Used for categories paid by the day' },
+      { name: 'manual_fixed_amount', label: 'Fixed amount', type: 'number', step: '0.01', min: '0', value: 0, hint: 'Used for categories paid a fixed amount' },
       { type: 'section', label: 'Adjustments' },
       { name: 'bonus', label: 'Bonus', type: 'number', step: '0.01', min: '0', value: 0 },
       { name: 'deductions', label: 'Deductions', type: 'number', step: '0.01', min: '0', value: 0 },
@@ -89,7 +94,7 @@ const ROWS_SPEC = {
       { name: 'benefit_pagibig', label: 'PAG-IBIG amount', type: 'number', step: '0.01', min: '0', value: 0 },
       { name: 'benefit_philhealth_selected', label: 'Deduct PhilHealth', type: 'checkbox' },
       { name: 'benefit_philhealth', label: 'PhilHealth amount', type: 'number', step: '0.01', min: '0', value: 0 },
-      { type: 'section', label: `Status — this row is calculated as ${category}` },
+      { type: 'section', label: `Status — this row is calculated as ${category} (${PAY_BASIS_LABEL[payBasisOf(category)]})` },
       { name: 'status', label: 'Status', type: 'select', options: PAYROLL_STATUS },
       { name: 'notes', label: 'Notes', type: 'textarea', full: true }
     ];
@@ -709,10 +714,12 @@ const PAID_AS = { Weekly: 'Weekly', Biweekly: 'Every two weeks', Monthly: 'Month
 function earningsOf(row) {
   const lines = [];
   const base = Number(row.base_salary || 0);
-  if (row.employee_category === 'Team Leader') {
+  const basis = basisOfRow(row);
+  if (basis === 'manual') {
     lines.push(['Fixed amount', base]);
-  } else if (String(row.employee_category).endsWith('Trainee')) {
-    lines.push([`Training allowance · ${row.trainee_paid_days} day(s) × ${fmt.money(row.trainee_daily_rate)}`, base]);
+  } else if (basis === 'daily') {
+    const what = String(row.employee_category).endsWith('Trainee') ? 'Training allowance' : 'Daily pay';
+    lines.push([`${what} · ${row.trainee_paid_days} day(s) × ${fmt.money(row.trainee_daily_rate)}`, base]);
   } else {
     const onsiteHours = Number(row.onsite_hours_per_week || 0);
     const wfhHours = Number(row.wfh_hours_per_week || 0);
@@ -852,43 +859,145 @@ function renderPayslips(container, { periods, chosen, rows, companyName, only })
 }
 
 // -------------------------- compensation rules -------------------------
+// Pay categories are HR's to define: each has a name and is paid one of
+// three ways — by the hour, by the day, or a fixed amount entered on each
+// payroll row. Rates are versioned by date, so a change never rewrites a
+// period already paid.
+
+const BUILT_IN_ORDER = ['Regular', 'B-Trainee', 'P-Trainee', 'Team Leader'];
+
+const PAY_METHODS = [
+  ['hourly', 'By the hour — on-site, work-from-home and overtime rates'],
+  ['daily', 'By the day — a daily rate, up to a number of days a week'],
+  ['manual', 'Fixed amount — entered on each payroll row']
+];
+
+/** Category names in a stable order: the built-in ones, then A to Z. */
+const categoryNames = categories => Object.keys(categories || {}).sort((a, b) => {
+  const ia = BUILT_IN_ORDER.indexOf(a);
+  const ib = BUILT_IN_ORDER.indexOf(b);
+  if (ia !== -1 || ib !== -1) return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+  return a.localeCompare(b);
+});
+
+/** One line saying what a category pays. */
+function rateSummary(rule = {}) {
+  if (rule.type === 'hourly') {
+    return `${fmt.money(rule.onsite_rate)} on site · ${fmt.money(rule.wfh_rate)} WFH · `
+      + `${rule.overtime_enabled === false ? 'no overtime' : `${fmt.money(rule.overtime_rate)} OT`} /hour`;
+  }
+  if (rule.type === 'daily') return `${fmt.money(rule.daily_rate)} /day, up to ${rule.max_paid_days} day(s) a week`;
+  return 'fixed amount entered on each payroll row';
+}
+
+/** The version in force on a date: the latest that starts on or before it. */
+const versionOn = (versions, date) =>
+  [...versions].reverse().find(v => v.effective_from <= date) || versions[0] || null;
+
+/** The rate fields for one category. `key` keeps each category's fields apart. */
+function rateFields(key, type, rule = {}) {
+  if (type === 'hourly') {
+    return [
+      { name: `${key}onsite_rate`, label: 'On-site rate per hour', type: 'number', step: '0.01', min: '0', required: true, value: rule.onsite_rate ?? 75 },
+      { name: `${key}wfh_rate`, label: 'Work-from-home rate per hour', type: 'number', step: '0.01', min: '0', required: true, value: rule.wfh_rate ?? 18.75 },
+      { name: `${key}overtime_rate`, label: 'Overtime rate per hour', type: 'number', step: '0.01', min: '0', required: true, value: rule.overtime_rate ?? 40 },
+      { name: `${key}overtime_enabled`, label: 'Overtime is paid', type: 'checkbox', value: rule.overtime_enabled !== false },
+      { name: `${key}wfh_weekdays_only`, label: 'Work from home on weekdays only', type: 'checkbox', value: rule.wfh_weekdays_only !== false }
+    ];
+  }
+  if (type === 'daily') {
+    return [
+      { name: `${key}daily_rate`, label: 'Daily rate', type: 'number', step: '0.01', min: '0', required: true, value: rule.daily_rate ?? 150 },
+      { name: `${key}max_paid_days`, label: 'Maximum paid days per week', type: 'number', min: '0', max: '7', required: true, value: rule.max_paid_days ?? 5 },
+      { name: `${key}weekdays_only`, label: 'Weekdays only', type: 'checkbox', value: rule.weekdays_only !== false },
+      { name: `${key}onsite_only`, label: 'On-site only', type: 'checkbox', value: rule.onsite_only !== false }
+    ];
+  }
+  return [];
+}
+
+/** A category's rule from the form values, in the shape the server takes. */
+function readRule(key, type, values, description = '') {
+  if (type === 'hourly') {
+    return {
+      type, description,
+      onsite_rate: values[`${key}onsite_rate`], wfh_rate: values[`${key}wfh_rate`],
+      overtime_rate: values[`${key}overtime_rate`],
+      overtime_enabled: values[`${key}overtime_enabled`], wfh_weekdays_only: values[`${key}wfh_weekdays_only`]
+    };
+  }
+  if (type === 'daily') {
+    return {
+      type, description,
+      daily_rate: values[`${key}daily_rate`], max_paid_days: values[`${key}max_paid_days`],
+      weekdays_only: values[`${key}weekdays_only`], onsite_only: values[`${key}onsite_only`]
+    };
+  }
+  return { type: 'manual', description };
+}
+
+async function saveRules(container, { id = null, payload, done }) {
+  try {
+    const result = id
+      ? await api.put(`/api/payroll-rules/${id}`, payload)
+      : await api.post('/api/payroll-rules', payload);
+    toast(result?.warning || done, result?.warning ? 'warn' : 'good');
+    // The employee and payroll forms read the category list from here.
+    await loadReferenceData({ force: true }).catch(() => {});
+    payrollRulesScreen(container);
+    return true;
+  } catch (error) {
+    toastError(error);
+    return false;
+  }
+}
 
 export async function payrollRulesScreen(container, { quiet = false } = {}) {
   if (!quiet) clear(container).append(spinner());
   try {
     const { data } = await api.get('/api/payroll-rules');
     const { versions, current } = data;
+    const editable = can('payroll_rules', 'write');
 
     const summary = current ? el('div', { class: 'stat-grid' }, [
       stat('In force since', fmt.date(current.effective_from)),
-      stat('Regular — on site', fmt.money(current.categories.Regular.onsite_rate) + ' /hour'),
-      stat('Regular — work from home', fmt.money(current.categories.Regular.wfh_rate) + ' /hour'),
-      stat('Regular — overtime', current.categories.Regular.overtime_enabled
-        ? fmt.money(current.categories.Regular.overtime_rate) + ' /hour' : 'disabled'),
-      stat('B-Trainee', `${fmt.money(current.categories['B-Trainee'].daily_rate)} /day, max ${current.categories['B-Trainee'].max_paid_days}`),
-      stat('P-Trainee', `${fmt.money(current.categories['P-Trainee'].daily_rate)} /day, max ${current.categories['P-Trainee'].max_paid_days}`),
-      stat('Team Leader', 'fixed amount per row')
+      ...categoryNames(current.categories).map(name => {
+        const rule = current.categories[name];
+        return el('div', { class: 'stat' }, [
+          el('span', { class: 'stat-label', text: `${name} — ${PAY_BASIS_LABEL[rule.type] || rule.type}` }),
+          el('strong', { class: 'stat-value stat-value-sm', text: rateSummary(rule) }),
+          rule.description ? el('small', { class: 'muted', text: rule.description }) : null
+        ]);
+      })
     ]) : el('p', { class: 'empty', text: 'No compensation rules are configured.' });
 
     const tools = el('div', { class: 'tools' });
-    if (can('payroll_rules', 'write')) {
-      tools.append(el('button', {
-        class: 'btn btn-primary', type: 'button', text: '+ New rate version',
-        onclick: () => openRulesForm(current, container)
-      }));
+    if (editable) {
+      tools.append(
+        el('button', {
+          class: 'btn btn-ghost', type: 'button', text: '+ New pay category',
+          onclick: () => openCategoryForm(versions, container)
+        }),
+        el('button', {
+          class: 'btn btn-primary', type: 'button', text: '+ New rate version',
+          onclick: () => openRulesForm(current, container)
+        })
+      );
     }
 
     const versionTable = table([
       { label: 'Effective from', render: row => fmt.date(row.effective_from) },
-      { label: 'Regular (on site / WFH / OT)', render: row => `${fmt.money(row.categories.Regular.onsite_rate)} / ${fmt.money(row.categories.Regular.wfh_rate)} / ${row.categories.Regular.overtime_enabled ? fmt.money(row.categories.Regular.overtime_rate) : '—'}` },
-      { label: 'B-Trainee', render: row => `${fmt.money(row.categories['B-Trainee'].daily_rate)} × ${row.categories['B-Trainee'].max_paid_days}d` },
-      { label: 'P-Trainee', render: row => `${fmt.money(row.categories['P-Trainee'].daily_rate)} × ${row.categories['P-Trainee'].max_paid_days}d` },
+      {
+        label: 'Categories and rates',
+        render: row => el('div', { class: 'rate-lines' }, categoryNames(row.categories).map(name =>
+          el('div', {}, [el('strong', { text: `${name}: ` }), rateSummary(row.categories[name])])))
+      },
       { label: 'Note', key: 'note' },
       { label: 'Saved by', render: row => `${row.created_by_email || 'system'}${row.created_at ? ' · ' + fmt.date(row.created_at) : ''}` },
       {
         label: '', align: 'right',
         render: row => el('div', { class: 'row-actions' }, [
-          can('payroll_rules', 'write') ? el('button', {
+          editable ? el('button', {
             class: 'btn btn-sm btn-ghost', type: 'button', text: 'Edit',
             onclick: () => openRulesForm(row, container, { edit: true })
           }) : null,
@@ -913,7 +1022,10 @@ export async function payrollRulesScreen(container, { quiet = false } = {}) {
     ], [...versions].reverse(), { empty: 'No versions yet.' });
 
     clear(container).append(
-      card('Compensation rules in force', 'A rate change applies from its effective date forward and never rewrites payroll already calculated for an earlier period.', summary, tools),
+      card('Compensation rules in force',
+        'Each pay category is paid by the hour, by the day, or a fixed amount. Add your own with "New pay category". '
+        + 'A rate change applies from its effective date forward and never rewrites payroll already calculated for an earlier period.',
+        summary, tools),
       card('Rate history', 'Each version is kept so any past payslip can be explained.', versionTable)
     );
   } catch (error) {
@@ -930,79 +1042,107 @@ const stat = (label, value) => el('div', { class: 'stat' }, [
 ]);
 
 /**
- * The rate form. A new version starts from the rates in force; editing
- * opens the chosen version with its own date, note and rates.
+ * A new pay category, in two steps: what it is called and how it is paid,
+ * then its rates. It is added to the version in force on the chosen date
+ * (or a new version starting that day), with every other category as is.
+ */
+async function openCategoryForm(versions, container) {
+  const first = await modal({
+    title: 'New pay category',
+    description: 'Name the category and choose how it is paid. You set its rates next. '
+      + 'Once saved, it can be chosen as an employee’s payroll category.',
+    submitLabel: 'Next: rates',
+    fields: [
+      { name: 'name', label: 'Category name', required: true, maxlength: 40, placeholder: 'e.g. Part-time, Project-based, Intern' },
+      { name: 'type', label: 'Paid', type: 'select', options: PAY_METHODS, value: 'hourly' },
+      { name: 'description', label: 'Description', placeholder: 'Who this is for (optional)', full: true },
+      { name: 'effective_from', label: 'Starts on', type: 'date', required: true, value: today(),
+        hint: 'Earlier periods are not affected' },
+      { name: 'note', label: 'Note for the rate history', placeholder: 'Reason for the change' }
+    ]
+  });
+  if (!first) return;
+
+  const name = first.name.trim();
+  const base = versionOn(versions, first.effective_from);
+  const existing = Object.keys(base?.categories || {});
+  if (existing.some(n => n.toLowerCase() === name.toLowerCase())) {
+    toast(`There is already a category called ${name}. Edit its rates with Edit on the rate history instead.`, 'warn');
+    return;
+  }
+
+  let rule = { type: 'manual', description: first.description || '' };
+  if (first.type !== 'manual') {
+    const rates = await modal({
+      title: `Rates for ${name}`,
+      description: first.type === 'hourly'
+        ? 'Paid for the hours on the attendance record: on site, from home, and overtime.'
+        : 'Paid per day present on the attendance record, up to the maximum each week.',
+      submitLabel: 'Save category',
+      fields: rateFields('', first.type)
+    });
+    if (!rates) return;
+    rule = readRule('', first.type, rates, first.description || '');
+  }
+
+  const sameDay = base && base.effective_from === first.effective_from;
+  await saveRules(container, {
+    payload: {
+      effective_from: first.effective_from,
+      note: first.note || (sameDay ? base.note || '' : `Added the ${name} category`),
+      categories: { ...(base?.categories || {}), [name]: rule }
+    },
+    done: `${name} added; it can now be chosen on an employee`
+  });
+}
+
+/**
+ * The rate form for every category in a version. A new version starts from
+ * the rates in force; editing opens the chosen version with its own date,
+ * note and rates. Any category but Regular can be taken out of it.
  */
 async function openRulesForm(current, container, { edit = false } = {}) {
-  const base = current?.categories || {};
-  const regular = base.Regular || {};
-  const bTrainee = base['B-Trainee'] || {};
-  const pTrainee = base['P-Trainee'] || {};
+  const categories = current?.categories || {};
+  const names = categoryNames(categories);
+  const keyOf = index => `c${index}_`;
+
+  const fields = [
+    { name: 'effective_from', label: 'Effective from', type: 'date', required: true,
+      value: edit ? current.effective_from : today() },
+    { name: 'note', label: 'Note', placeholder: 'Reason for the change', value: edit ? current.note || '' : '' }
+  ];
+  names.forEach((name, index) => {
+    const rule = categories[name];
+    const key = keyOf(index);
+    fields.push({ type: 'section', label: `${name} — ${PAY_BASIS_LABEL[rule.type] || rule.type}` });
+    fields.push(...rateFields(key, rule.type, rule));
+    fields.push({ name: `${key}description`, label: 'Description', value: rule.description || '' });
+    if (name !== 'Regular') {
+      fields.push({ name: `${key}remove`, label: `Remove ${name} from this version`, type: 'checkbox', value: false });
+    }
+  });
 
   const values = await modal({
     title: edit ? `Edit rate version from ${fmt.date(current.effective_from)}` : 'New compensation rate version',
     description: edit
       ? 'Your changes replace this version. Live payroll rows in the periods it covers are recalculated; rows in other periods keep their rates.'
-      : 'These rates take effect on the date you choose. Earlier periods keep the rates they were paid with.',
+      : 'These rates take effect on the date you choose. Earlier periods keep the rates they were paid with. To add a category, use "New pay category".',
     submitLabel: edit ? 'Save changes' : 'Save version',
     wide: true,
-    fields: [
-      { name: 'effective_from', label: 'Effective from', type: 'date', required: true,
-        value: edit ? current.effective_from : today() },
-      { name: 'note', label: 'Note', placeholder: 'Reason for the change', value: edit ? current.note || '' : '' },
-      { type: 'section', label: 'Regular — paid by the hour' },
-      { name: 'onsite_rate', label: 'On-site rate per hour', type: 'number', step: '0.01', min: '0', required: true, value: regular.onsite_rate ?? 75 },
-      { name: 'wfh_rate', label: 'Work-from-home rate per hour', type: 'number', step: '0.01', min: '0', required: true, value: regular.wfh_rate ?? 18.75 },
-      { name: 'overtime_rate', label: 'Overtime rate per hour', type: 'number', step: '0.01', min: '0', required: true, value: regular.overtime_rate ?? 40 },
-      { name: 'overtime_enabled', label: 'Overtime is paid', type: 'checkbox', value: regular.overtime_enabled !== false },
-      { name: 'wfh_weekdays_only', label: 'Work from home on weekdays only', type: 'checkbox', value: regular.wfh_weekdays_only !== false },
-      { type: 'section', label: 'B-Trainee — paid by the day' },
-      { name: 'b_daily_rate', label: 'Daily rate', type: 'number', step: '0.01', min: '0', required: true, value: bTrainee.daily_rate ?? 150 },
-      { name: 'b_max_paid_days', label: 'Maximum paid days per week', type: 'number', min: '0', max: '7', required: true, value: bTrainee.max_paid_days ?? 5 },
-      { name: 'b_weekdays_only', label: 'Weekdays only', type: 'checkbox', value: bTrainee.weekdays_only !== false },
-      { name: 'b_onsite_only', label: 'On-site only', type: 'checkbox', value: bTrainee.onsite_only !== false },
-      { type: 'section', label: 'P-Trainee — paid by the day' },
-      { name: 'p_daily_rate', label: 'Daily rate', type: 'number', step: '0.01', min: '0', required: true, value: pTrainee.daily_rate ?? 250 },
-      { name: 'p_max_paid_days', label: 'Maximum paid days per week', type: 'number', min: '0', max: '7', required: true, value: pTrainee.max_paid_days ?? 5 },
-      { name: 'p_weekdays_only', label: 'Weekdays only', type: 'checkbox', value: pTrainee.weekdays_only !== false },
-      { name: 'p_onsite_only', label: 'On-site only', type: 'checkbox', value: pTrainee.onsite_only !== false },
-      { type: 'section', label: 'Team Leader — fixed amount entered on each payroll row' },
-      { name: 'tl_description', label: 'Note for this category', value: base['Team Leader']?.description || '' }
-    ]
+    fields
   });
   if (!values) return;
 
-  const payload = {
-    effective_from: values.effective_from,
-    note: values.note,
-    categories: {
-      'Regular': {
-        type: 'hourly', label: 'Regular', description: '',
-        onsite_rate: values.onsite_rate, wfh_rate: values.wfh_rate, overtime_rate: values.overtime_rate,
-        wfh_weekdays_only: values.wfh_weekdays_only, overtime_enabled: values.overtime_enabled
-      },
-      'B-Trainee': {
-        type: 'daily', label: 'B-Trainee', description: '',
-        daily_rate: values.b_daily_rate, max_paid_days: values.b_max_paid_days,
-        weekdays_only: values.b_weekdays_only, onsite_only: values.b_onsite_only
-      },
-      'P-Trainee': {
-        type: 'daily', label: 'P-Trainee', description: '',
-        daily_rate: values.p_daily_rate, max_paid_days: values.p_max_paid_days,
-        weekdays_only: values.p_weekdays_only, onsite_only: values.p_onsite_only
-      },
-      'Team Leader': { type: 'manual', label: 'Team Leader', description: values.tl_description }
-    }
-  };
+  const next = {};
+  names.forEach((name, index) => {
+    const key = keyOf(index);
+    if (values[`${key}remove`]) return;
+    next[name] = readRule(key, categories[name].type, values, values[`${key}description`] || '');
+  });
 
-  try {
-    const result = edit
-      ? await api.put(`/api/payroll-rules/${current.id}`, payload)
-      : await api.post('/api/payroll-rules', payload);
-    toast(result?.warning || (edit ? 'Rate version updated; live payroll recalculated' : 'Rate version saved; live payroll recalculated'),
-      result?.warning ? 'warn' : 'good');
-    payrollRulesScreen(container);
-  } catch (error) {
-    toastError(error);
-  }
+  await saveRules(container, {
+    id: edit ? current.id : null,
+    payload: { effective_from: values.effective_from, note: values.note, categories: next },
+    done: edit ? 'Rate version updated; live payroll recalculated' : 'Rate version saved; live payroll recalculated'
+  });
 }

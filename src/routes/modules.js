@@ -343,9 +343,53 @@ payrollRules.get('/', requirePermission('payroll_rules', 'read'), asyncRoute(asy
   res.json({ data: { versions, current } });
 }));
 
+// The pay categories, for the forms that put a person in one. Any signed-in
+// screen may need the list (the employee form, payroll rows), and a name and
+// a pay method say nothing about anyone's pay, so it is not behind the
+// compensation-rules permission. The current version's categories come
+// first, then any added by a version that has not started yet.
+payrollRules.get('/categories', asyncRoute(async (req, res) => {
+  const versions = unwrap(
+    await adminClient().from('payroll_rule_versions').select('effective_from, categories')
+      .order('effective_from', { ascending: true }),
+    'Could not load the pay categories'
+  );
+  const today = new Date().toISOString().slice(0, 10);
+  const currentIndex = Math.max(0, versions.findLastIndex(v => v.effective_from <= today));
+  const found = new Map();
+  for (const version of versions.slice(currentIndex)) {
+    for (const [name, rule] of Object.entries(version.categories || {})) {
+      if (!found.has(name)) found.set(name, { name, type: rule.type, description: rule.description || '' });
+    }
+  }
+  res.json({ data: [...found.values()] });
+}));
+
+/**
+ * A version that is (or becomes) the latest decides what people are paid
+ * from now on, so it may not drop a category someone is still in: they
+ * would silently fall back to a fixed amount of nothing.
+ */
+async function assertCategoriesInUseKept(req, effectiveFrom, categories, exceptId = null) {
+  let later = adminClient().from('payroll_rule_versions').select('id').gt('effective_from', effectiveFrom).limit(1);
+  if (exceptId) later = later.neq('id', exceptId);
+  const laterVersions = unwrap(await later, 'Could not load the compensation rules');
+  if (laterVersions.length) return;
+  const people = unwrap(
+    await adminClient().from('employees').select('employee_category').is('archived_at', null),
+    'Could not check which categories are in use'
+  );
+  const missing = [...new Set(people.map(p => p.employee_category))].filter(name => !categories[name]);
+  if (missing.length) {
+    throw new HttpError(409, `Still in use by employees, so it cannot be removed: ${missing.join(', ')}. `
+      + 'Move those people to another category on the Employees screen first.');
+  }
+}
+
 payrollRules.post('/', writeLimiter, requirePermission('payroll_rules', 'write'),
   validateBody(schemas.payrollRules), asyncRoute(async (req, res) => {
     const { effective_from: effectiveFrom, note, categories } = req.body;
+    await assertCategoriesInUseKept(req, effectiveFrom, categories);
     // One version per date: saving the same date again replaces it.
     const data = unwrap(
       await req.auth.db.from('payroll_rule_versions')
@@ -388,6 +432,7 @@ payrollRules.put('/:id', writeLimiter, requirePermission('payroll_rules', 'write
       'Could not check the effective date'
     );
     if (clash) throw new HttpError(409, 'Another rate version already starts on that date. Edit that one, or pick another date.');
+    await assertCategoriesInUseKept(req, effectiveFrom, categories, req.params.id);
 
     const data = unwrap(
       await req.auth.db.from('payroll_rule_versions')
@@ -526,6 +571,115 @@ settings.put('/:key', writeLimiter, requirePermission('settings', 'write'),
   }));
 
 router.use('/settings', settings);
+
+// ----------------------------- departments ----------------------------
+// The department list is a setting, but keeping it is HR's job, not only a
+// settings administrator's: whoever may edit employees may add, rename and
+// remove departments and tag people with one. A rename carries everyone in
+// the old department across with it.
+
+const departments = express.Router();
+departments.use(requireAuth);
+
+const DEPARTMENT_ENTRY = 'departments';
+
+async function readDepartments() {
+  const row = unwrap(
+    await adminClient().from('app_settings').select('value').eq('key', DEPARTMENT_ENTRY).maybeSingle(),
+    'Could not load the departments'
+  );
+  return Array.isArray(row?.value) ? row.value.map(String) : [];
+}
+
+async function writeDepartments(req, list) {
+  unwrap(
+    await adminClient().from('app_settings')
+      .upsert({ key: DEPARTMENT_ENTRY, value: list, updated_by: req.auth.userId, updated_at: new Date().toISOString() },
+        { onConflict: 'key' }),
+    'Could not save the departments'
+  );
+}
+
+const sameName = (a, b) => a.localeCompare(b, undefined, { sensitivity: 'accent' }) === 0;
+
+// Every department, with how many current employees are in it. Names in use
+// on an employee but missing from the list are shown too, so nothing is lost.
+departments.get('/', requirePermission('employees', 'read'), asyncRoute(async (req, res) => {
+  const list = await readDepartments();
+  const people = unwrap(
+    await req.auth.db.from('employees').select('id, department').is('archived_at', null),
+    'Could not count the employees per department'
+  );
+  const counts = new Map();
+  for (const person of people) counts.set(person.department, (counts.get(person.department) || 0) + 1);
+  const names = [...list];
+  for (const name of counts.keys()) if (name && !names.some(n => sameName(n, name))) names.push(name);
+  res.json({ data: names.map(name => ({ name, employees: counts.get(name) || 0, listed: list.includes(name) })) });
+}));
+
+departments.post('/', writeLimiter, requirePermission('employees', 'write'),
+  validateBody(schemas.departmentName), asyncRoute(async (req, res) => {
+    const list = await readDepartments();
+    if (list.some(n => sameName(n, req.body.name))) throw new HttpError(409, `There is already a department called ${req.body.name}`);
+    await writeDepartments(req, [...list, req.body.name]);
+    await recordAudit(req, 'CREATE', { module: 'employees', details: `Department added: ${req.body.name}` });
+    res.status(201).json({ data: { name: req.body.name } });
+  }));
+
+departments.post('/rename', writeLimiter, requirePermission('employees', 'write'),
+  validateBody(schemas.departmentRename), asyncRoute(async (req, res) => {
+    const { from, to } = req.body;
+    const list = await readDepartments();
+    if (!sameName(from, to) && list.some(n => sameName(n, to))) {
+      throw new HttpError(409, `There is already a department called ${to}. Tag its people instead of renaming.`);
+    }
+    const moved = unwrap(
+      await req.auth.db.from('employees').update({ department: to }).eq('department', from).select('id'),
+      'Could not move the employees to the new name'
+    );
+    const next = list.some(n => n === from) ? list.map(n => (n === from ? to : n)) : [...list, to];
+    await writeDepartments(req, next);
+    await recordAudit(req, 'UPDATE', {
+      module: 'employees', details: `Department renamed: ${from} → ${to} (${moved.length} employee(s))`,
+      changes: { from, to, employees: moved.length }
+    });
+    res.json({ data: { from, to, employees: moved.length } });
+  }));
+
+departments.post('/remove', writeLimiter, requirePermission('employees', 'write'),
+  validateBody(schemas.departmentName), asyncRoute(async (req, res) => {
+    const { name } = req.body;
+    const people = unwrap(
+      await req.auth.db.from('employees').select('id').eq('department', name).is('archived_at', null).limit(1),
+      'Could not check who is in that department'
+    );
+    if (people.length) throw new HttpError(409, `${name} still has employees. Tag them with another department first.`);
+    const list = await readDepartments();
+    await writeDepartments(req, list.filter(n => n !== name));
+    await recordAudit(req, 'DELETE', { module: 'employees', details: `Department removed: ${name}` });
+    res.json({ data: { name } });
+  }));
+
+// Tags people with a department: everyone listed moves into it.
+departments.post('/assign', writeLimiter, requirePermission('employees', 'write'),
+  validateBody(schemas.departmentAssign), asyncRoute(async (req, res) => {
+    const { name, employee_ids: ids } = req.body;
+    const list = await readDepartments();
+    if (!list.some(n => n === name)) await writeDepartments(req, [...list, name]);
+    const moved = ids.length ? unwrap(
+      await req.auth.db.from('employees').update({ department: name }).in('id', ids).neq('department', name).select('id'),
+      'Could not tag those employees'
+    ) : [];
+    if (moved.length) {
+      await recordAudit(req, 'UPDATE', {
+        module: 'employees', details: `${moved.length} employee(s) tagged ${name}`,
+        changes: { department: name, employees: moved.map(m => m.id) }
+      });
+    }
+    res.json({ data: { name, changed: moved.length } });
+  }));
+
+router.use('/departments', departments);
 
 // -------------------------- module maintenance ------------------------
 // Archive, restore and permanent delete live on each module's routes.
