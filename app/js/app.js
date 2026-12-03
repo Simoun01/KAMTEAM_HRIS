@@ -6,7 +6,7 @@ import {
   employeesScreen, attendanceScreen, leaveScreen, recruitmentScreen, onboardingScreen,
   performanceScreen, announcementsScreen, tasksScreen, documentsScreen, portalRequestsScreen
 } from './screens/hr.js';
-import { payrollScreen, payrollRulesScreen } from './screens/payroll.js';
+import { payrollScreen, payrollReportScreen, payrollRulesScreen } from './screens/payroll.js';
 import { accountsScreen, settingsScreen, auditScreen, securityScreen } from './screens/admin.js';
 import { openHelp } from './help.js';
 import { startLive, releaseWatchers, redrawOn, isWatched } from './live.js';
@@ -30,6 +30,7 @@ const SCREENS = [
   { id: 'recruitment', label: 'Recruitment', icon: '◈', module: 'applicants', render: recruitmentScreen },
   { id: 'onboarding', label: 'Onboarding', icon: '◆', module: 'onboarding', render: onboardingScreen },
   { id: 'payroll', label: 'Payroll', icon: '▣', module: 'payroll', render: payrollScreen },
+  { id: 'payroll-report', label: 'Payroll results', icon: '▦', module: 'payroll', render: payrollReportScreen },
   { id: 'payroll-rules', label: 'Compensation rules', icon: '▤', module: 'payroll_rules', render: payrollRulesScreen },
   { id: 'documents', label: 'Documents', icon: '▧', module: 'documents', render: documentsScreen },
   { id: 'performance', label: 'Performance', icon: '◭', module: 'performance', render: performanceScreen },
@@ -43,6 +44,13 @@ const SCREENS = [
   { id: 'audit', label: 'Audit trail', icon: '◲', module: 'audit', render: auditScreen },
   { id: 'settings', label: 'Settings', icon: '⚙', module: 'settings', render: settingsScreen }
 ];
+
+/**
+ * The screen the address names. Anything after a ? belongs to the screen
+ * itself — the payroll results carry their period there — so it is not
+ * part of the screen's id.
+ */
+const currentRoute = () => location.hash.slice(1).split('?')[0] || 'overview';
 
 const available = () => SCREENS.filter(screen => !screen.module || can(screen.module, 'read'));
 
@@ -67,7 +75,7 @@ const NAV_GROUPS = [
   { id: 'people', label: 'People', icon: '◍', open: true,
     screens: ['employees', 'recruitment', 'onboarding', 'performance'] },
   { id: 'time-pay', label: 'Time & pay', icon: '▣', open: true,
-    screens: ['attendance', 'leave', 'payroll', 'payroll-rules'] },
+    screens: ['attendance', 'leave', 'payroll', 'payroll-report', 'payroll-rules'] },
   { id: 'workplace', label: 'Workplace', icon: '◫',
     screens: ['announcements', 'tasks', 'requests', 'documents'] },
   { id: 'insight', label: 'Reporting', icon: '◱',
@@ -172,7 +180,7 @@ function buildNav() {
   const allowed = available();
   const byId = new Map(allowed.map(screen => [screen.id, screen]));
   const remembered = openGroups();
-  const current = location.hash.slice(1) || 'overview';
+  const current = currentRoute();
   const grouped = new Set();
 
   // Screens outside every section — Overview, and anything added later that
@@ -276,7 +284,7 @@ function buildHeader() {
       class: 'btn btn-ghost btn-sm btn-help', type: 'button', text: '?',
       title: 'How to use this program',
       'aria-label': 'How to use this program',
-      onclick: () => openHelp(location.hash.slice(1) || 'overview')
+      onclick: () => openHelp(currentRoute())
     }),
     el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: 'Password', onclick: () => changeOwnPassword() }),
     el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: 'Sessions', onclick: showSessions }),
@@ -309,8 +317,8 @@ async function start() {
   buildHeader();
   buildNav();
 
-  window.addEventListener('hashchange', () => show(location.hash.slice(1) || 'overview'));
-  await show(location.hash.slice(1) || 'overview');
+  window.addEventListener('hashchange', () => show(currentRoute()));
+  await show(currentRoute());
 
   if (state.user.must_change_password) await changeOwnPassword({ forced: true });
 

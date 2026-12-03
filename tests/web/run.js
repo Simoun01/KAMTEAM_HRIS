@@ -488,6 +488,17 @@ test('accounts', 'seed.sql creates exactly the listed employees, all on the payr
   }
 });
 
+test('migrations', 'the audit trail can record a table keyed by something other than id', () => {
+  // app_settings is keyed by `key`. Reading new.id there stopped every
+  // settings write, and with it the payroll schedule migration.
+  const definitions = sql.split(/create or replace function app\.audit_row\(\)/).slice(1);
+  assert.ok(definitions.length, 'app.audit_row() is not defined');
+  const latest = definitions[definitions.length - 1].split(/\$\$;/)[0];
+  assert.doesNotMatch(latest, /(new|old)\.id::text/,
+    'audit_row must not assume every audited table has an id column');
+  assert.match(latest, /->> 'key'/, 'a table keyed by `key` needs its key recorded');
+});
+
 test('accounts', 'an employee who has a sign-in can still be deleted', () => {
   assert.match(sql, /before delete on public\.employees[\s\S]*?app\.close_accounts_of_deleted_employee/,
     'deleting the record would null the link an Employee account must keep');

@@ -351,6 +351,77 @@ values
  ('aaaaaaaa-aaaa-4aaa-8aaa-000000000002','Prepare payroll handoff report', null,'Payroll Coordinator','High', current_date + 2,'Not Started','Coordinate with Finance.')
 on conflict (id) do nothing;
 
+-- ------------------------- sample night shift --------------------------
+-- Two sample weeks for everyone on the books: five night shifts each,
+-- 21:00 to 05:00, Monday evening through to Saturday morning. Eight hours
+-- a night, so 40 on-site hours a week and no overtime.
+--
+-- Needs app.payroll_settings(): if this stops with "function
+-- app.payroll_settings() does not exist", run migration
+-- 20261203000200_payroll_settings_repair.sql first.
+--
+-- The weeks are the one in progress and the one before it. Shifts later
+-- in the current week are dated ahead of today, as planned shifts; and
+-- because that week already has its rows, Generate payroll and the
+-- automatic run pass over it for these people. Each shift is recorded on
+-- the day it starts (Monday to Friday); the attendance trigger reads the
+-- 05:00 clock-out as the next morning.
+--
+-- The payroll rows are added directly, as Draft, with the same 40 hours
+-- the attendance shows. Amounts are left to the payroll trigger, from the
+-- rules in force. Anyone who already has a row for that period, or a
+-- shift on one of those days, is left alone, so running this twice adds
+-- nothing.
+
+with sample_week as (
+  select week.period_start, week.period_end, week.label,
+         -- The Monday inside the period, whichever day the week ends on.
+         week.period_start
+           + ((8 - extract(isodow from week.period_start)::int) % 7) as monday
+    from public.payroll_period_for(current_date, 'weekly') this_week
+   cross join lateral (
+     select * from public.payroll_period_for(this_week.period_start - 1, 'weekly')
+     union all
+     select this_week.period_start, this_week.period_end, this_week.label
+   ) week
+)
+-- The hours are given as well as the times: the attendance trigger
+-- (20261202000600_attendance_hours) works out the same eight, and where it is missing the
+-- row still carries them rather than defaulting to zero.
+insert into attendance (employee_id, work_date, clock_in, clock_out, total_hours, overtime_hours,
+                        status, work_state, shift, notes)
+select e.id, w.monday + night, '21:00', '05:00', 8, 0,
+       'Present', 'Work On Site', 'Night Shift', 'Sample night shift.'
+  from public.employees e
+ cross join sample_week w
+ cross join generate_series(0, 4) as night
+ where e.archived_at is null
+   and e.status in ('Active','Probationary','On Leave','Contractual','Intern')
+on conflict do nothing;
+
+with sample_week as (
+  select week.period_start, week.period_end, week.label,
+         -- The Monday inside the period, whichever day the week ends on.
+         week.period_start
+           + ((8 - extract(isodow from week.period_start)::int) % 7) as monday
+    from public.payroll_period_for(current_date, 'weekly') this_week
+   cross join lateral (
+     select * from public.payroll_period_for(this_week.period_start - 1, 'weekly')
+     union all
+     select this_week.period_start, this_week.period_end, this_week.label
+   ) week
+)
+insert into payroll (employee_id, period, week_start, week_end, employee_category, pay_frequency,
+                     wfh_hours_per_week, onsite_hours_per_week, overtime_hours,
+                     trainee_paid_days, manual_fixed_amount, status, notes)
+select e.id, w.label, w.period_start, w.period_end, e.employee_category, e.pay_frequency,
+       0, 40, 0, 5, 0, 'Draft', 'Sample: night shift 21:00-05:00, Monday evening to Saturday morning.'
+  from public.employees e
+ cross join sample_week w
+ where e.archived_at is null
+   and e.status in ('Active','Probationary','On Leave','Contractual','Intern')
+on conflict do nothing;
+
 -- ------------------------------ summary -------------------------------
 
 do $$

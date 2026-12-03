@@ -506,10 +506,52 @@ tbody tr:hover td { background: var(--surface-2); }
   .modal-form { grid-template-columns: 1fr; }
 }
 
+/* --------------------------- payroll results ---------------------------
+   A payroll register for one period: a page to check on screen and to
+   print. The tools in its header (period, back, print) are .tools, so the
+   print rules below leave them off the paper. */
+
+.payroll-report .card-head { align-items: flex-start; }
+.payroll-report .report-company {
+  margin: 0 0 2px; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--text-muted);
+}
+.payroll-report .stat-grid { margin-bottom: 14px; }
+.register td, .register th { white-space: nowrap; }
+.register td:nth-child(2), .register td:nth-child(4) { white-space: normal; }
+.register tfoot td {
+  border-top: 2px solid var(--text); font-weight: 700; padding-top: 10px;
+}
+.report-note { margin: 10px 0 0; font-size: 12.5px; }
+.signatures {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; margin-top: 44px;
+}
+.signature { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
+.signature-line { border-bottom: 1px solid var(--text); height: 28px; }
+
+/* Landscape for the register only: fourteen columns do not fit upright. */
+@page payroll-register { size: A4 landscape; margin: 10mm; }
+
 @media print {
   .sidebar, .topbar, .tools, .inline-tools, .row-actions, .pager, .toast { display: none !important; }
   body { background: #fff; }
   .card { box-shadow: none; border-color: #ccc; break-inside: avoid; }
+
+  /* With the sidebar gone its grid column would still hold its width and
+     squeeze the page into the second one. */
+  .app-shell { display: block; }
+  .content { padding: 0; }
+
+  .payroll-report { page: payroll-register; break-inside: auto; border: 0; padding: 0; }
+  .payroll-report, .payroll-report * { color: #000 !important; }
+  .payroll-report .table-wrap { overflow: visible; border-color: #999; }
+  .payroll-report table { font-size: 10.5px; }
+  .payroll-report th, .payroll-report td { padding: 5px 6px; }
+  .payroll-report thead { display: table-header-group; } /* repeats on every page */
+  .payroll-report tr { break-inside: avoid; }
+  .payroll-report .badge { background: none !important; border: 0; padding: 0; }
+  .payroll-report .stat { border-color: #999; }
+  .signatures { break-inside: avoid; }
 }
 
 /* ------------------------------ the guide ------------------------------

@@ -1,5 +1,5 @@
 -- =====================================================================
--- 0012  Deleting an employee who has a portal account
+-- Deleting an employee who has a portal account
 --
 -- profiles.employee_id is `on delete set null`, and an Employee account
 -- must point at an employee record (profiles_employee_link_ck). Deleting a

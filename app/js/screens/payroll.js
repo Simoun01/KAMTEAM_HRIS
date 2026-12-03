@@ -1,6 +1,6 @@
 import { api } from '../api.js';
 import { resourceScreen } from '../resource.js';
-import { el, fmt, badge, modal, toast, toastError, card, table, clear, spinner, confirmAction } from '../ui.js';
+import { el, fmt, badge, modal, toast, toastError, card, table, clear, spinner, confirmAction, stat as statTile } from '../ui.js';
 import { can, employeeOptions, employeeById, setting, state } from '../state.js';
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -106,7 +106,12 @@ export const payrollScreen = resourceScreen({
     }), { base: 0, overtime: 0, net: 0 });
 
     const tools = el('div', { class: 'inline-tools' }, [
-      el('span', { class: 'muted', text: `Shown: base ${fmt.money(totals.base)} · overtime ${fmt.money(totals.overtime)} · net ${fmt.money(totals.net)}` })
+      el('span', { class: 'muted', text: `Shown: base ${fmt.money(totals.base)} · overtime ${fmt.money(totals.overtime)} · net ${fmt.money(totals.net)}` }),
+      el('button', {
+        class: 'btn btn-ghost btn-sm', type: 'button', text: 'View results',
+        title: 'A printable payroll register for one period',
+        onclick: () => openPayrollResults(rows[0]?.period || '')
+      })
     ]);
     // Reading attendance is no longer needed to press this: the database
     // reads it, under its own rules, so the permission that matters is the
@@ -241,9 +246,179 @@ async function generateFromAttendance(reload) {
       ? `${data.created} payroll row(s) created for ${data.period}`
       : `Nothing to create: ${data.rows_in_period} row(s) already cover ${data.period}`,
     data.created ? 'good' : 'warn');
-    reload();
+    // Straight to what was made: the period's results, ready to check and
+    // print. With nothing in the period there is nothing to show, so stay.
+    if (data.rows_in_period) openPayrollResults(data.period);
+    else reload();
   } catch (error) {
     toastError(error);
+  }
+}
+
+// --------------------------- payroll results ---------------------------
+// One period, laid out as a payroll register: everyone paid in it, what
+// each was paid and why, the totals, and lines to sign. It is a page to
+// check and to print, so it reads straight from the payroll rows and
+// changes nothing.
+
+/** The period named in the address, e.g. #payroll-report?period=2026-W49. */
+const reportPeriod = () =>
+  new URLSearchParams(location.hash.split('?')[1] || '').get('period') || '';
+
+export function openPayrollResults(period) {
+  location.hash = period ? `#payroll-report?period=${encodeURIComponent(period)}` : '#payroll-report';
+}
+
+const sum = (rows, pick) => rows.reduce((total, row) => total + Number(pick(row) || 0), 0);
+const hours = value => `${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+const gross = row => Number(row.base_salary || 0) + Number(row.overtime || 0) + Number(row.bonus || 0);
+
+/** What the base pay was worked out from, in the row's own terms. */
+function basisOf(row) {
+  if (row.employee_category === 'Team Leader') return 'Fixed amount';
+  if (String(row.employee_category).endsWith('Trainee')) {
+    return `${row.trainee_paid_days} day(s) @ ${fmt.money(row.trainee_daily_rate)}`;
+  }
+  const parts = [];
+  if (Number(row.onsite_hours_per_week)) parts.push(`${hours(row.onsite_hours_per_week)}h on-site`);
+  if (Number(row.wfh_hours_per_week)) parts.push(`${hours(row.wfh_hours_per_week)}h WFH`);
+  return parts.join(' · ') || 'No hours';
+}
+
+export async function payrollReportScreen(container, { quiet = false } = {}) {
+  if (!quiet) clear(container).append(spinner());
+  try {
+    // The periods on offer are the ones that have payroll, newest first.
+    const { data: recent } = await api.list('payroll', { limit: 1000, order: 'week_end', direction: 'desc' });
+    const periods = [];
+    for (const row of recent) {
+      if (!periods.some(p => p.label === row.period)) {
+        periods.push({ label: row.period, start: row.week_start, end: row.week_end });
+      }
+    }
+
+    clear(container);
+    if (!periods.length) {
+      container.append(card('Payroll results', 'Nothing has been generated yet.',
+        el('p', { class: 'empty', text: 'Generate a period on the Payroll screen and its results appear here.' })));
+      return;
+    }
+
+    const chosen = periods.find(p => p.label === reportPeriod()) || periods[0];
+    const { data } = await api.list('payroll', {
+      period: chosen.label, limit: 1000, order: 'created_at', direction: 'asc'
+    });
+    const rows = [...data].sort((a, b) =>
+      `${a.employee?.last_name} ${a.employee?.first_name}`.localeCompare(`${b.employee?.last_name} ${b.employee?.first_name}`));
+
+    const picker = el('select', {
+      'aria-label': 'Payroll period',
+      onchange: event => openPayrollResults(event.target.value)
+    }, periods.map(p => el('option', {
+      value: p.label, text: `${p.label}${p.start ? ` · ${fmt.date(p.start)} – ${fmt.date(p.end)}` : ''}`,
+      selected: p.label === chosen.label
+    })));
+    const tools = el('div', { class: 'tools' }, [
+      picker,
+      el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: 'Back to payroll',
+        onclick: () => { location.hash = '#payroll'; } }),
+      el('button', { class: 'btn btn-primary btn-sm', type: 'button', text: 'Print',
+        onclick: () => window.print() })
+    ]);
+
+    const company = setting('company', {}) || {};
+    const companyName = company.legal_name || company.name || 'KAM TEAM';
+    const totals = {
+      regular: sum(rows, r => Number(r.onsite_hours_per_week || 0) + Number(r.wfh_hours_per_week || 0)),
+      overtimeHours: sum(rows, r => r.overtime_hours),
+      base: sum(rows, r => r.base_salary),
+      overtime: sum(rows, r => r.overtime),
+      bonus: sum(rows, r => r.bonus),
+      gross: sum(rows, gross),
+      deductions: sum(rows, r => r.deductions),
+      contributions: sum(rows, r => r.benefits_total),
+      net: sum(rows, r => r.final_salary)
+    };
+    const byStatus = PAYROLL_STATUS
+      .map(status => [status, rows.filter(r => r.status === status).length])
+      .filter(([, count]) => count)
+      .map(([status, count]) => `${count} ${status}`).join(' · ');
+
+    const money = value => el('td', { class: 'right', text: fmt.money(value) });
+    const number = value => el('td', { class: 'right', text: hours(value) });
+
+    const register = el('div', { class: 'table-wrap' }, el('table', { class: 'register' }, [
+      el('thead', {}, el('tr', {}, [
+        ['#'], ['Employee'], ['Category'], ['Basis'], ['Regular h', 'right'], ['OT h', 'right'],
+        ['Base pay', 'right'], ['Overtime', 'right'], ['Bonus', 'right'], ['Gross', 'right'],
+        ['Deductions', 'right'], ['Contributions', 'right'], ['Net pay', 'right'], ['Status']
+      ].map(([label, align]) => el('th', { text: label, class: align || null })))),
+      el('tbody', {}, rows.map((row, index) => el('tr', {}, [
+        el('td', { class: 'muted', text: String(index + 1) }),
+        el('td', {}, el('div', { class: 'cell-person' }, [
+          el('strong', { text: fmt.name(row.employee) }),
+          el('small', { text: [row.employee?.employee_no, row.employee?.department].filter(Boolean).join(' · ') })
+        ])),
+        el('td', { text: row.employee_category }),
+        el('td', { class: 'muted', text: basisOf(row) }),
+        number(Number(row.onsite_hours_per_week || 0) + Number(row.wfh_hours_per_week || 0)),
+        number(row.overtime_hours),
+        money(row.base_salary),
+        money(row.overtime),
+        money(row.bonus),
+        money(gross(row)),
+        money(row.deductions),
+        money(row.benefits_total),
+        el('td', { class: 'right' }, el('strong', { text: fmt.money(row.final_salary) })),
+        el('td', {}, [badge(row.status), row.portal_released ? el('small', { class: 'muted', text: ' released' }) : null])
+      ]))),
+      el('tfoot', {}, el('tr', {}, [
+        el('td', {}),
+        el('td', { text: `Total · ${rows.length} employee(s)` }),
+        el('td', {}), el('td', {}),
+        number(totals.regular), number(totals.overtimeHours),
+        money(totals.base), money(totals.overtime), money(totals.bonus), money(totals.gross),
+        money(totals.deductions), money(totals.contributions),
+        el('td', { class: 'right' }, el('strong', { text: fmt.money(totals.net) })),
+        el('td', {})
+      ]))
+    ]));
+
+    const signature = label => el('div', { class: 'signature' }, [
+      el('span', { class: 'signature-line' }),
+      el('span', { text: label })
+    ]);
+
+    container.append(el('section', { class: 'card payroll-report' }, [
+      el('header', { class: 'card-head' }, [
+        el('div', {}, [
+          el('p', { class: 'report-company', text: companyName }),
+          el('h2', { text: `Payroll register — ${chosen.label}` }),
+          el('p', { text: chosen.start
+            ? `Pay period ${fmt.date(chosen.start)} to ${fmt.date(chosen.end)}`
+            : 'Pay period dates not recorded' }),
+          el('p', { class: 'muted', text: `Printed ${fmt.dateTime(new Date())} by ${state.user?.name || state.user?.email || 'HR'}` })
+        ]),
+        tools
+      ]),
+      el('div', { class: 'stat-grid' }, [
+        statTile('Employees paid', rows.length, byStatus),
+        statTile('Regular hours', hours(totals.regular), `${hours(totals.overtimeHours)}h overtime`),
+        statTile('Gross pay', fmt.money(totals.gross), 'base + overtime + bonus'),
+        statTile('Deductions', fmt.money(totals.deductions + totals.contributions),
+          `${fmt.money(totals.contributions)} in contributions`),
+        statTile('Net pay', fmt.money(totals.net), 'what is paid out')
+      ]),
+      register,
+      el('p', { class: 'muted report-note', text:
+        'Net pay = base pay + overtime + bonus − deductions − contributions. Rates come from the compensation '
+        + 'rules in force for the period; amounts are computed by the system, not typed.' }),
+      el('div', { class: 'signatures' }, [
+        signature('Prepared by'), signature('Checked by'), signature('Approved by')
+      ])
+    ]));
+  } catch (error) {
+    clear(container).append(el('p', { class: 'form-error', text: error.message }));
   }
 }
 
