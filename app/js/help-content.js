@@ -171,6 +171,7 @@ const TOPICS = [
     ],
     buttons: [
       ['Generate payroll', 'Builds the Draft rows for a period. Pick a cadence to pay only the people tagged with it. Anyone who already has a row for the period is left alone, so pressing it twice changes nothing.'],
+      ['Auto-generate: On / Off', 'Switches automatic generation. On, every finished period is built for you while the system is in use; off, periods wait for "Generate payroll". It is the same switch as Settings → Payroll schedule, so it needs permission to change settings.'],
       ['+ Add payroll row', 'Creates one row by hand, for a person or a case the generator does not cover.'],
       ['Release', 'Publishes the payslip to the employee\'s own portal. The row has to be Ready, Sent to Finance or Paid first.'],
       ['Withdraw', 'Takes a released payslip back out of the portal.'],
@@ -178,7 +179,7 @@ const TOPICS = [
     ],
     notes: [
       'Each employee is tagged on their own record with how often they are paid — weekly, every two weeks, or monthly. A generation run pays only the people on the cadence you choose, so weekly and monthly staff can sit in the same payroll without colliding.',
-      'Payroll can also generate itself. In Settings → Payroll schedule, switch "Generate each period automatically" on, and a finished period is closed off while someone is using the system — there is nothing to schedule and nothing to remember. It only ever creates Draft rows, so nothing is released or paid without someone doing it.',
+      'Payroll can also generate itself. Press "Auto-generate" on this screen, or switch "Generate each period automatically" on in Settings → Payroll schedule — they are the same setting — and a finished period is closed off while someone is using the system, after the waiting days set there. There is nothing to schedule and nothing to remember. It only ever creates Draft rows, so nothing is released or paid without someone doing it.',
       'For a person on a fixed amount, the last amount they were paid is carried forward into the new row, so the usual case needs no typing.',
       'You cannot type a net pay figure. If an amount looks wrong, the cause is the hours, the category or the rate version — not the row.',
       'A released payslip keeps the figures it was released with, even if something is recalculated later.'

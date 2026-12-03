@@ -51,7 +51,7 @@ delete from auth.users where email = 'siedel@kamteam.ph';
 do $$
 declare
   -- The starting password for all three accounts.
-  seed_password constant text := '6299845Ros!';
+  seed_password constant text := 'Numbers20:20';
   account       record;
   existing_id   uuid;
   user_id       uuid;
@@ -200,6 +200,102 @@ from public.employees e
 where p.username = 'siedel'
   and e.email = 'siedel.cabrales@kamteam.ph'
   and e.archived_at is null;
+
+-- ------------------------ employee sign-ins ---------------------------
+-- Every live employee gets their own account, as role Employee, linked to
+-- their record: that link is what the self-service portal reads to decide
+-- whose attendance, payslips and leave to show. The username is the local
+-- part of the work address, numbered if two addresses collide, matching
+-- what migration 0006 did for the accounts that came before.
+--
+-- An employee whose record is already linked to a profile is passed over
+-- untouched, so a password someone has since chosen is never reset here.
+
+do $$
+declare
+  seed_password constant text := 'Numbers20:20';
+  employee      record;
+  base          text;
+  candidate     text;
+  suffix        int;
+  user_id       uuid;
+begin
+  for employee in
+    select e.id, e.employee_no, e.first_name, e.last_name, e.email::text as email
+      from public.employees e
+     where e.archived_at is null
+       and e.status = 'Active'
+       and not exists (select 1 from public.profiles p where p.employee_id = e.id)
+       and not exists (select 1 from auth.users u where u.email = e.email::text)
+     order by e.employee_no
+  loop
+    base := lower(regexp_replace(split_part(employee.email, '@', 1), '[^A-Za-z0-9._-]', '', 'g'));
+    if base !~ '^[a-z0-9]' then base := 'user' || base; end if;
+    base := left(base, 40);
+    while length(base) < 3 loop base := base || '0'; end loop;
+
+    candidate := base;
+    suffix := 1;
+    while exists (select 1 from public.profiles p where p.username = candidate) loop
+      suffix := suffix + 1;
+      candidate := left(base, 38) || suffix::text;
+    end loop;
+
+    user_id := gen_random_uuid();
+
+    insert into auth.users (
+      instance_id, id, aud, role, email, encrypted_password,
+      email_confirmed_at, created_at, updated_at,
+      raw_app_meta_data, raw_user_meta_data,
+      confirmation_token, recovery_token, email_change_token_new, email_change
+    ) values (
+      '00000000-0000-0000-0000-000000000000', user_id, 'authenticated', 'authenticated',
+      employee.email, crypt(seed_password, gen_salt('bf')),
+      now(), now(), now(),
+      jsonb_build_object(
+        'provider', 'email',
+        'providers', jsonb_build_array('email'),
+        'hris_role', 'Employee',
+        'account_status', 'Active',
+        'usertype', 'Employee',
+        'username', candidate
+      ),
+      jsonb_build_object('full_name', btrim(employee.first_name || ' ' || employee.last_name)),
+      '', '', '', ''
+    );
+
+    -- Without an identity row the email provider has nothing to match on
+    -- and the sign-in fails even though the password is correct.
+    insert into auth.identities (
+      id, user_id, provider_id, identity_data, provider,
+      last_sign_in_at, created_at, updated_at
+    ) values (
+      gen_random_uuid(), user_id, user_id::text,
+      jsonb_build_object(
+        'sub', user_id::text,
+        'email', employee.email,
+        'email_verified', true,
+        'phone_verified', false
+      ),
+      'email', now(), now(), now()
+    );
+
+    insert into public.profiles (id, username, email, full_name, role, employee_id, status, must_change_password, password_changed_at)
+    values (
+      user_id, candidate, employee.email,
+      btrim(employee.first_name || ' ' || employee.last_name),
+      'Employee'::app_role, employee.id, 'Active', false, now()
+    )
+    on conflict (employee_id) do nothing;
+
+    -- A record that gained an account between the scan above and this insert
+    -- keeps the one it has; the sign-in just made would then have no profile,
+    -- and a sign-in without a profile authenticates into no role at all.
+    if not found then
+      delete from auth.users where id = user_id;
+    end if;
+  end loop;
+end $$;
 
 update employees set manager_id = '11111111-1111-4111-8111-000000000003'
  where employee_no in ('EMP-1004','EMP-1005') and manager_id is null;

@@ -116,12 +116,11 @@ All three share one starting password, set at the top of the accounts block in
 name and role corrected rather than duplicated, and its open sessions are
 ended.
 
-**Change that password before this holds real records.** It is in the
-repository, so anyone who can read the repository knows it, and it does not
-meet this system's own policy (no symbol) — the accounts work, but nobody can
-set that same password again from the Change password dialog, which enforces
-the policy. Edit `seed_password` in `seed.sql` before running it, or afterwards
-set each password from the Accounts screen.
+**Change that password before this holds real records.** It meets this
+system's own ten-character mixed-class policy, so it can be re-set from the
+Change password dialog — but it is in the repository, so anyone who can read
+the repository knows it. Edit `seed_password` in `seed.sql` before running it,
+or afterwards set each password from the Accounts screen.
 
 Two other ways in, for when the SQL route is not what you want:
 
@@ -129,6 +128,7 @@ Two other ways in, for when the SQL route is not what you want:
 |---|---|
 | `npm run seed:accounts` | The same three accounts, through the Auth Admin API instead of SQL. Takes `SEED_PASSWORD='…'` and `-- --force-change`. Prefer it if the SQL block ever fails after a Supabase upgrade — it does not depend on how Auth stores its rows. |
 | `npm run bootstrap` | One HR Administrator from `BOOTSTRAP_ADMIN_EMAIL`, with a strong password generated and printed once. |
+| `npm run seed:employees` | A sign-in for every active employee who has none, as role Employee, linked to their record. Takes employee numbers or work addresses as arguments to cover only some, and the same `SEED_PASSWORD`, `--force-change` and `--dry-run`. Already-provisioned people are left untouched. |
 
 ### 4. Bring the old data across (optional)
 
@@ -165,6 +165,7 @@ to put them in the private bucket.
 | `npm run preview` | Serves the built `dist/` on 4173, proxying `/api`. |
 | `npm run seed:accounts` | Creates or repairs the two named accounts above. |
 | `npm run bootstrap` | Creates or repairs a single HR Administrator from `.env`. |
+| `npm run seed:employees` | Gives every active employee their own Employee sign-in. |
 | `npm run import:legacy` | Imports the desktop edition's JSON store. |
 | `npm run db:push` | Applies pending migrations to the linked project. |
 | `npm run db:reset` | Rebuilds a local database from the migrations and seed. |

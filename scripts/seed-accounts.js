@@ -21,7 +21,7 @@
  */
 const { adminClient } = require('../src/lib/supabase');
 
-const PASSWORD = process.env.SEED_PASSWORD || '6299845Ros!';
+const PASSWORD = process.env.SEED_PASSWORD || 'Numbers20:20';
 const forceChange = process.argv.includes('--force-change');
 const dryRun = process.argv.includes('--dry-run');
 

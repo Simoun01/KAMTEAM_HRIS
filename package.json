@@ -11,6 +11,7 @@
     "dev:api": "node --watch src/server.js",
     "preview": "vite preview",
     "seed:accounts": "node scripts/seed-accounts.js",
+    "seed:employees": "node scripts/seed-employee-accounts.js",
     "bootstrap": "node scripts/bootstrap-admin.js",
     "import:legacy": "node scripts/import-legacy-data.js",
     "db:push": "supabase db push",

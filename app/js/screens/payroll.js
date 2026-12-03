@@ -1,7 +1,7 @@
 import { api } from '../api.js';
 import { resourceScreen } from '../resource.js';
 import { el, fmt, badge, modal, toast, toastError, card, table, clear, spinner, confirmAction } from '../ui.js';
-import { can, employeeOptions, employeeById } from '../state.js';
+import { can, employeeOptions, employeeById, setting, state } from '../state.js';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const thisMonth = () => today().slice(0, 7);
@@ -116,10 +116,73 @@ export const payrollScreen = resourceScreen({
         class: 'btn btn-ghost btn-sm', type: 'button', text: 'Generate payroll',
         onclick: () => generateFromAttendance(reload)
       }));
+      tools.append(autoGenerateControl(reload));
     }
     container.append(tools);
   }
 });
+
+/**
+ * The automatic run, switched from the screen it affects.
+ *
+ * Pressing Generate payroll is the manual path; this is the same work left
+ * to the system. It writes the one setting the database reads — nothing is
+ * scheduled here, because there is no scheduler: a finished period is closed
+ * off on the application's own traffic, the next time anybody is using it.
+ *
+ * The switch belongs to settings, so someone who may generate payroll but
+ * not change settings sees where it stands and cannot move it.
+ */
+function autoGenerateControl(reload) {
+  const payroll = setting('payroll', {}) || {};
+  const on = payroll.auto_generate === true;
+  const grace = Number(payroll.generate_after_days ?? 1);
+  const waits = `${grace} day${grace === 1 ? '' : 's'} after a period ends`;
+
+  if (!can('settings', 'write')) {
+    return el('span', {
+      class: 'muted',
+      text: `Auto-generate: ${on ? 'On' : 'Off'}`,
+      title: on
+        ? `Each finished period is built automatically, ${waits}. Changed in Settings → Payroll schedule.`
+        : 'Periods are built only when someone presses Generate payroll. Changed in Settings → Payroll schedule.'
+    });
+  }
+
+  return el('button', {
+    class: `btn btn-sm ${on ? 'btn-good' : 'btn-ghost'}`,
+    type: 'button',
+    text: `Auto-generate: ${on ? 'On' : 'Off'}`,
+    title: on
+      ? `Each finished period is built automatically, ${waits}.`
+      : 'Periods are built only when someone presses Generate payroll.',
+    onclick: async () => {
+      const next = !on;
+      const confirmed = await confirmAction({
+        title: next ? 'Generate each period automatically?' : 'Switch automatic generation off?',
+        message: next
+          ? `Every cadence in use will be closed off on its own, ${waits}, the next time anybody is using the system. `
+            + 'The rows are Draft: nothing is released to employees or paid without someone doing it.'
+          : 'Finished periods will wait for someone to press Generate payroll. Rows already generated are not affected.',
+        confirmLabel: next ? 'Switch on' : 'Switch off',
+        tone: next ? 'good' : 'warn'
+      });
+      if (!confirmed) return;
+
+      // Settings are stored whole, so the rest of the schedule is carried
+      // over rather than dropped back to its defaults.
+      const value = { ...payroll, auto_generate: next };
+      try {
+        await api.put('/api/settings/payroll', { value });
+        state.settings = { ...state.settings, payroll: value };
+        toast(next
+          ? 'Automatic generation is on. The next finished period is built for you.'
+          : 'Automatic generation is off.', 'good');
+        reload();
+      } catch (error) { toastError(error); }
+    }
+  });
+}
 
 /**
  * Generates a payroll period.
