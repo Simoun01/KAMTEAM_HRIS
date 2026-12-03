@@ -766,9 +766,17 @@ test('frontend', 'the sidebar files every screen in exactly one section', () => 
     seen.add(id);
     assert.ok(ids.includes(id), `the sidebar files ${id}, which is not a screen`);
   }
+  // A screen with a `parent` is opened from that screen, not the menu, and
+  // is kept out of the sidebar on purpose (a payroll batch, its rows).
+  const children = [...table.matchAll(/\{ id: '([^']+)'[^\n]*parent: '([^']+)'/g)];
+  for (const [, id, parent] of children) {
+    assert.ok(seen.has(parent), `${id} belongs under ${parent}, which is not in the sidebar`);
+    assert.ok(!seen.has(id), `${id} is a child screen and should not also be in the sidebar`);
+  }
+  const childIds = children.map(([, id]) => id);
   // Overview is deliberately outside the sections: it is where the
   // application opens, and it should not be behind a closed heading.
-  const loose = ids.filter(id => !seen.has(id));
+  const loose = ids.filter(id => !seen.has(id) && !childIds.includes(id));
   assert.deepStrictEqual(loose, ['overview'],
     `these screens are in no section and would sit loose at the top: ${loose.join(', ')}`);
 

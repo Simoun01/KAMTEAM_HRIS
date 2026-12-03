@@ -6,7 +6,7 @@ import {
   employeesScreen, attendanceScreen, leaveScreen, recruitmentScreen, onboardingScreen,
   performanceScreen, announcementsScreen, tasksScreen, documentsScreen, portalRequestsScreen
 } from './screens/hr.js';
-import { payrollScreen, payrollReportScreen, payrollRulesScreen } from './screens/payroll.js';
+import { payrollScreen, payrollRowsScreen, payrollReportScreen, payrollRulesScreen } from './screens/payroll.js';
 import { accountsScreen, settingsScreen, auditScreen, securityScreen } from './screens/admin.js';
 import { openHelp } from './help.js';
 import { startLive, releaseWatchers, redrawOn, isWatched } from './live.js';
@@ -30,7 +30,10 @@ const SCREENS = [
   { id: 'recruitment', label: 'Recruitment', icon: '◈', module: 'applicants', render: recruitmentScreen },
   { id: 'onboarding', label: 'Onboarding', icon: '◆', module: 'onboarding', render: onboardingScreen },
   { id: 'payroll', label: 'Payroll', icon: '▣', module: 'payroll', render: payrollScreen },
-  { id: 'payroll-report', label: 'Payroll results', icon: '▦', module: 'payroll', render: payrollReportScreen },
+  // Opened from a batch on the Payroll screen, not from the menu: `parent`
+  // keeps them out of the sidebar and keeps Payroll lit while they show.
+  { id: 'payroll-report', label: 'Payroll batch', icon: '▦', module: 'payroll', render: payrollReportScreen, parent: 'payroll' },
+  { id: 'payroll-rows', label: 'Payroll rows', icon: '▦', module: 'payroll', render: payrollRowsScreen, parent: 'payroll' },
   { id: 'payroll-rules', label: 'Compensation rules', icon: '▤', module: 'payroll_rules', render: payrollRulesScreen },
   { id: 'documents', label: 'Documents', icon: '▧', module: 'documents', render: documentsScreen },
   { id: 'performance', label: 'Performance', icon: '◭', module: 'performance', render: performanceScreen },
@@ -75,7 +78,7 @@ const NAV_GROUPS = [
   { id: 'people', label: 'People', icon: '◍', open: true,
     screens: ['employees', 'recruitment', 'onboarding', 'performance'] },
   { id: 'time-pay', label: 'Time & pay', icon: '▣', open: true,
-    screens: ['attendance', 'leave', 'payroll', 'payroll-report', 'payroll-rules'] },
+    screens: ['attendance', 'leave', 'payroll', 'payroll-rules'] },
   { id: 'workplace', label: 'Workplace', icon: '◫',
     screens: ['announcements', 'tasks', 'requests', 'documents'] },
   { id: 'insight', label: 'Reporting', icon: '◱',
@@ -141,7 +144,7 @@ async function show(id) {
     clear(content()).append(el('p', { class: 'empty', text: 'Your role has no modules assigned. Contact your HR administrator.' }));
     return;
   }
-  setActive(screen.id);
+  setActive(screen.parent || screen.id);
   // The screen being replaced takes its live subscriptions with it; the new
   // one registers its own as it renders.
   releaseWatchers();
@@ -187,7 +190,7 @@ function buildNav() {
   // nobody has filed yet — stay at the top rather than disappearing.
   for (const group of NAV_GROUPS) for (const id of group.screens) grouped.add(id);
   for (const screen of allowed) {
-    if (!grouped.has(screen.id)) host.append(navButton(screen));
+    if (!grouped.has(screen.id) && !screen.parent) host.append(navButton(screen));
   }
 
   for (const group of NAV_GROUPS) {

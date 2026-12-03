@@ -162,21 +162,25 @@ const TOPICS = [
       + 'adjustments; rates, base pay, overtime and net pay are worked out from the '
       + 'compensation rules in force for that period.',
     steps: [
-      'Easiest route: press "Generate payroll". Choose who to pay — everyone, or just the people paid weekly, fortnightly or monthly — check the dates and the period label, and press Generate.',
+      'The Payroll screen lists payroll by batch: each generated period is one line, with how many people it pays and its totals. Click a batch to open it.',
+      'To make a batch, press "Generate payroll". Choose who to pay — everyone, or just the people paid weekly, fortnightly or monthly — check the dates and the period label, and press Generate. The new batch opens when it is done.',
       'It creates one Draft row per employee, with the hours taken from the attendance already recorded. Everyone on the books gets a row, including people with no attendance in the period.',
-      'Or press "+ Add payroll row" to enter one by hand.',
-      'Open a row to add a bonus, a deduction, or the SSS and PhilHealth contributions.',
-      'Check the figures, then set the status: Draft → Ready → Sent to Finance → Paid.',
-      'Press "Release" on a row to let that employee see their payslip in their portal.'
+      'Inside a batch you see everyone in it, its totals and its payslips. Press "Edit rows" to change one person: add a bonus, a deduction, or the SSS and PhilHealth contributions.',
+      'Check the figures, then set each status: Draft → Ready → Sent to Finance → Paid.',
+      'Press "Release" on a row to let that employee see their payslip in their portal.',
+      'Press "Print totals" to print every batch shown, with the grand total.'
     ],
     buttons: [
-      ['Generate payroll', 'Builds the Draft rows for a period. Pick a cadence to pay only the people tagged with it. Anyone who already has a row for the period is left alone, so pressing it twice changes nothing. Afterwards it opens the results for that period.'],
-      ['View results', 'Opens Payroll results: the printable payroll register for one period.'],
+      ['A batch line', 'Opens that batch: everyone in it, its register and its payslips.'],
+      ['Generate payroll', 'Builds the Draft rows for a period — a new batch. Pick a cadence to pay only the people tagged with it. Anyone who already has a row for the period is left alone, so pressing it twice changes nothing. Afterwards it opens the batch.'],
+      ['Print totals', 'Prints the batch list: each batch with its employees, gross, deductions and net, and the total of them all. Search first to print only some.'],
+      ['Individual rows', 'Every person’s row across all batches, for editing one at a time.'],
+      ['Edit rows (inside a batch)', 'The rows of that batch only, to edit, release or archive.'],
       ['Auto-generate: On / Off', 'Switches automatic generation. On, every finished period is built for you while the system is in use; off, periods wait for "Generate payroll". It is the same switch as Settings → Payroll schedule, so it needs permission to change settings.'],
-      ['+ Add payroll row', 'Creates one row by hand, for a person or a case the generator does not cover.'],
+      ['+ Add payroll row', 'On the rows screen: creates one row by hand, for a person or a case the generator does not cover.'],
       ['Release', 'Publishes the payslip to the employee\'s own portal. The row has to be Ready, Sent to Finance or Paid first.'],
       ['Withdraw', 'Takes a released payslip back out of the portal.'],
-      ['The totals line', 'Shows base, overtime and net for everything currently in view — it follows your filters.']
+      ['The totals line', 'On the rows screen: base, overtime and net for everything in view — it follows your filters.']
     ],
     notes: [
       'Each employee is tagged on their own record with how often they are paid — weekly, every two weeks, or monthly. A generation run pays only the people on the cadence you choose, so weekly and monthly staff can sit in the same payroll without colliding.',
@@ -188,24 +192,30 @@ const TOPICS = [
   },
   {
     id: 'payroll-report',
-    title: 'Payroll results',
+    title: 'Payroll batch',
     intro:
       'One period laid out as a payroll register — everyone paid in it, what each was paid and why, '
       + 'the totals, and lines to sign. It reads the payroll rows and changes nothing.',
     steps: [
-      'Generate a period on the Payroll screen; you are brought here when it finishes. Or press "View results" there, or open "Payroll results" in the sidebar.',
+      'Click a batch on the Payroll screen, or generate one: you are brought here when it finishes.',
       'Pick the period at the top right. Only periods that have payroll are offered, newest first.',
       'Check the figures. Net pay is base pay + overtime + bonus − deductions − contributions.',
-      'Press "Print". The register prints in landscape, without the menus and buttons, with the column headings repeated on every page.'
+      'Press "Print". The register prints in landscape, without the menus and buttons, with the column headings repeated on every page.',
+      'For payslips, press "Payslips" to see one per employee, then "Print payslips": each prints upright on a page of its own. To print one person only, press "Payslip" on their line in the register, or pick them from the employee list.'
     ],
     buttons: [
       ['Period', 'Which payroll period to show.'],
-      ['Back to payroll', 'Returns to the Payroll screen to change a row.'],
+      ['‹ All batches', 'Back to the list of batches on the Payroll screen.'],
+      ['Edit rows', 'The rows of this batch, to change, release or archive one person at a time.'],
+      ['Payslips', 'Shows a payslip for every employee in the period: earnings, deductions and net pay, with lines to sign.'],
+      ['Payslip (on a line)', 'Opens that one employee’s payslip on its own, ready to print.'],
+      ['Register', 'From the payslips, back to the payroll register.'],
       ['Print', 'Prints the register, or saves it as a PDF from the print dialog.']
     ],
     notes: [
       'To correct a figure, change the row on the Payroll screen; the results follow straight away.',
-      'Archived rows are not included.'
+      'Archived rows are not included.',
+      'A payslip whose row is still Draft or On Hold is printed with a "not final" banner, so nobody mistakes it for the final figures.'
     ]
   },
   {

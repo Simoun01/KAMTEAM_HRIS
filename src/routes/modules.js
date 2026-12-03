@@ -196,6 +196,72 @@ payroll.get('/period', requireAuth, requirePermission('payroll', 'read'), asyncR
 }));
 
 /**
+ * Payroll by batch: one entry per period, with how many people it pays and
+ * what it adds up to. The Payroll screen lists these instead of every
+ * person's row; a batch opens to its register.
+ *
+ * Read through the caller's own client, so row level security decides what
+ * is counted, and in pages, so a long history is never cut off at a limit.
+ */
+const BATCH_COLUMNS =
+  'period, week_start, week_end, status, portal_released, created_at, ' +
+  'base_salary, overtime, bonus, deductions, benefits_total, final_salary';
+const STATUSES = ['Draft', 'Ready', 'Sent to Finance', 'Paid', 'On Hold'];
+const cents = value => Math.round(Number(value || 0) * 100);
+
+payroll.get('/batches', requireAuth, requirePermission('payroll', 'read'), asyncRoute(async (req, res) => {
+  const PAGE = 1000;
+  const rows = [];
+  for (let from = 0; ; from += PAGE) {
+    const page = unwrap(
+      await req.auth.db.from('payroll').select(BATCH_COLUMNS)
+        .is('archived_at', null)
+        .order('created_at', { ascending: true })
+        .range(from, from + PAGE - 1),
+      'Could not read payroll');
+    rows.push(...page);
+    if (page.length < PAGE) break;
+  }
+
+  const batches = new Map();
+  for (const row of rows) {
+    let batch = batches.get(row.period);
+    if (!batch) {
+      batch = {
+        period: row.period, week_start: row.week_start, week_end: row.week_end,
+        generated_at: row.created_at, employees: 0, released: 0,
+        base: 0, overtime: 0, bonus: 0, deductions: 0, contributions: 0, net: 0,
+        statuses: Object.fromEntries(STATUSES.map(status => [status, 0]))
+      };
+      batches.set(row.period, batch);
+    }
+    batch.employees += 1;
+    if (row.portal_released) batch.released += 1;
+    if (row.week_start && (!batch.week_start || row.week_start < batch.week_start)) batch.week_start = row.week_start;
+    if (row.week_end && (!batch.week_end || row.week_end > batch.week_end)) batch.week_end = row.week_end;
+    // Summed in centavos, so a long batch never drifts by a fraction.
+    batch.base += cents(row.base_salary);
+    batch.overtime += cents(row.overtime);
+    batch.bonus += cents(row.bonus);
+    batch.deductions += cents(row.deductions);
+    batch.contributions += cents(row.benefits_total);
+    batch.net += cents(row.final_salary);
+    batch.statuses[row.status] = (batch.statuses[row.status] || 0) + 1;
+  }
+
+  const data = [...batches.values()].map(batch => {
+    const pesos = {};
+    for (const key of ['base', 'overtime', 'bonus', 'deductions', 'contributions', 'net']) pesos[key] = batch[key] / 100;
+    return { ...batch, ...pesos, gross: (batch.base + batch.overtime + batch.bonus) / 100 };
+  }).sort((a, b) =>
+    // Newest period first; a batch without dates goes by when it was made.
+    String(b.week_end || b.generated_at).localeCompare(String(a.week_end || a.generated_at)));
+
+  res.set('Cache-Control', 'no-store');
+  res.json({ data });
+}));
+
+/**
  * Builds a period's Draft rows. The work is one statement in the database:
  * every employee on the books is covered, amounts are computed by the
  * payroll trigger, and an employee who already has a live row for the

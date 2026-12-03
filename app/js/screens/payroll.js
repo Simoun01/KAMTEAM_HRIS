@@ -19,12 +19,29 @@ const employeeCell = row => {
   ]);
 };
 
-// -------------------------------- payroll ------------------------------
+// ------------------------------ batch rows ------------------------------
+// One person's row at a time, for editing and releasing. Reached from a
+// batch ("Edit rows"), so it opens on that batch's people; the Payroll
+// screen itself lists batches, not people.
 
-export const payrollScreen = resourceScreen({
+const rowsPeriod = () => new URLSearchParams(location.hash.split('?')[1] || '').get('period') || '';
+
+export function openBatchRows(period) {
+  location.hash = period ? `#payroll-rows?period=${encodeURIComponent(period)}` : '#payroll-rows';
+}
+
+export function payrollRowsScreen(container, options) {
+  const period = rowsPeriod();
+  return resourceScreen({
+    ...ROWS_SPEC,
+    title: period ? `Payroll rows — ${period}` : 'Payroll rows — every batch',
+    defaultParams: period ? { period } : {}
+  })(container, options);
+}
+
+const ROWS_SPEC = {
   module: 'payroll',
-  title: 'Payroll',
-  subtitle: 'Rates, base pay, overtime and net pay are computed by the database from the rules in force for the period.',
+  subtitle: 'One row per person. Rates, base pay, overtime and net pay are computed by the database from the rules in force for the period.',
   createLabel: 'Add payroll row',
   filters: [{ name: 'status', label: 'All statuses', options: PAYROLL_STATUS }],
   columns: () => [
@@ -105,27 +122,134 @@ export const payrollScreen = resourceScreen({
       net: sum.net + Number(row.final_salary || 0)
     }), { base: 0, overtime: 0, net: 0 });
 
-    const tools = el('div', { class: 'inline-tools' }, [
+    const period = rowsPeriod();
+    container.append(el('div', { class: 'inline-tools' }, [
+      el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '‹ All batches',
+        onclick: () => { location.hash = '#payroll'; } }),
       el('span', { class: 'muted', text: `Shown: base ${fmt.money(totals.base)} · overtime ${fmt.money(totals.overtime)} · net ${fmt.money(totals.net)}` }),
-      el('button', {
-        class: 'btn btn-ghost btn-sm', type: 'button', text: 'View results',
-        title: 'A printable payroll register for one period',
-        onclick: () => openPayrollResults(rows[0]?.period || '')
-      })
-    ]);
-    // Reading attendance is no longer needed to press this: the database
-    // reads it, under its own rules, so the permission that matters is the
-    // one for writing payroll.
-    if (can('payroll', 'write')) {
-      tools.append(el('button', {
-        class: 'btn btn-ghost btn-sm', type: 'button', text: 'Generate payroll',
-        onclick: () => generateFromAttendance(reload)
-      }));
-      tools.append(autoGenerateControl(reload));
-    }
-    container.append(tools);
+      period ? el('button', {
+        class: 'btn btn-ghost btn-sm', type: 'button', text: 'Batch results',
+        title: 'The printable register for this batch',
+        onclick: () => openPayrollResults(period)
+      }) : null
+    ]));
   }
-});
+};
+
+// ------------------------------- batches -------------------------------
+// The Payroll screen: every generated payroll as one batch, newest first.
+// A batch is a period — everyone paid in it — so HR reads and prints
+// payroll a batch at a time, and opens a batch to see the people in it.
+
+const statusSummary = statuses => Object.entries(statuses || {})
+  .filter(([, count]) => count)
+  .map(([status, count]) => `${count} ${status}`);
+
+export async function payrollScreen(container, { quiet = false } = {}) {
+  if (!quiet) clear(container).append(spinner());
+  let batches;
+  try {
+    ({ data: batches } = await api.get('/api/payroll/batches'));
+  } catch (error) {
+    clear(container).append(el('p', { class: 'form-error', text: error.message }));
+    return;
+  }
+
+  const reload = () => payrollScreen(container, { quiet: true });
+  const company = setting('company', {}) || {};
+  const companyName = company.legal_name || company.name || 'KAM TEAM';
+  const body = el('div');
+  let term = '';
+
+  const draw = () => {
+    const shown = term
+      ? batches.filter(batch => batch.period.toLowerCase().includes(term.toLowerCase()))
+      : batches;
+    const total = key => shown.reduce((sum, batch) => sum + Number(batch[key] || 0), 0);
+    const money = value => el('td', { class: 'right', text: fmt.money(value) });
+
+    const open = batch => openPayrollResults(batch.period);
+    const rows = shown.map(batch => el('tr', {
+      class: 'batch-row', tabindex: '0', title: `Open ${batch.period}`,
+      onclick: () => open(batch),
+      onkeydown: event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(batch); } }
+    }, [
+      el('td', {}, el('div', { class: 'cell-person' }, [
+        el('strong', { text: batch.period }),
+        el('small', { text: batch.week_start ? `${fmt.date(batch.week_start)} – ${fmt.date(batch.week_end)}` : 'No dates recorded' })
+      ])),
+      el('td', { text: fmt.date(batch.generated_at) }),
+      el('td', { class: 'right', text: String(batch.employees) }),
+      money(batch.base),
+      money(batch.overtime),
+      money(batch.bonus),
+      money(batch.gross),
+      money(batch.deductions + batch.contributions),
+      el('td', { class: 'right' }, el('strong', { text: fmt.money(batch.net) })),
+      el('td', {}, el('div', { class: 'batch-status' }, statusSummary(batch.statuses).map(text => {
+        const [count, ...words] = text.split(' ');
+        return el('span', {}, [badge(words.join(' ')), el('small', { class: 'muted', text: ` ×${count}` })]);
+      }))),
+      el('td', { class: 'right', text: `${batch.released}/${batch.employees}` }),
+      el('td', { class: 'right no-print' }, el('span', { class: 'batch-open', text: 'Open ›' }))
+    ]));
+
+    const register = shown.length ? el('div', { class: 'table-wrap' }, el('table', { class: 'register batches' }, [
+      el('thead', {}, el('tr', {}, [
+        ['Batch'], ['Generated'], ['Employees', 'right'], ['Base pay', 'right'], ['Overtime', 'right'],
+        ['Bonus', 'right'], ['Gross', 'right'], ['Deductions', 'right'], ['Net pay', 'right'],
+        ['Status'], ['Released', 'right'], ['', 'no-print']
+      ].map(([label, align]) => el('th', { text: label, class: align || null })))),
+      el('tbody', {}, rows),
+      el('tfoot', {}, el('tr', {}, [
+        el('td', { text: `Total · ${shown.length} batch(es)` }),
+        el('td', {}),
+        el('td', { class: 'right', text: String(total('employees')) }),
+        money(total('base')), money(total('overtime')), money(total('bonus')), money(total('gross')),
+        money(total('deductions') + total('contributions')),
+        el('td', { class: 'right' }, el('strong', { text: fmt.money(total('net')) })),
+        el('td', {}),
+        el('td', { class: 'right', text: `${total('released')}/${total('employees')}` }),
+        el('td', { class: 'no-print' })
+      ]))
+    ])) : el('p', { class: 'empty', text: batches.length
+      ? 'No batch matches that search.'
+      : 'No payroll yet. Press "Generate payroll" to make the first batch.' });
+
+    clear(body).append(
+      el('p', { class: 'print-only report-company', text: companyName }),
+      el('p', { class: 'print-only muted', text:
+        `Payroll batches${term ? ` matching "${term}"` : ''} · printed ${fmt.dateTime(new Date())}` }),
+      el('div', { class: 'stat-grid' }, [
+        statTile('Batches', shown.length, batches[0] ? `latest ${batches[0].period}` : ''),
+        statTile('Payslips', fmt.number(total('employees')), `${fmt.number(total('released'))} released`),
+        statTile('Gross pay', fmt.money(total('gross')), 'base + overtime + bonus'),
+        statTile('Deductions', fmt.money(total('deductions') + total('contributions')),
+          `${fmt.money(total('contributions'))} in contributions`),
+        statTile('Net pay', fmt.money(total('net')), 'across the batches shown')
+      ]),
+      register
+    );
+  };
+
+  const tools = el('div', { class: 'tools' }, [
+    el('input', { type: 'search', placeholder: 'Search batches…', 'aria-label': 'Search batches',
+      oninput: event => { term = event.target.value.trim(); draw(); } }),
+    can('payroll', 'write') ? el('button', { class: 'btn btn-ghost', type: 'button', text: 'Generate payroll',
+      onclick: () => generateFromAttendance(reload) }) : null,
+    can('payroll', 'write') ? autoGenerateControl(reload) : null,
+    el('button', { class: 'btn btn-ghost', type: 'button', text: 'Individual rows',
+      title: 'Every person\u2019s row, for editing one at a time', onclick: () => openBatchRows('') }),
+    el('button', { class: 'btn btn-primary', type: 'button', text: 'Print totals', onclick: () => window.print() })
+  ]);
+
+  draw();
+  const section = card('Payroll',
+    'Each generated payroll is one batch. Click a batch to see everyone in it, their payslips and its printable register.',
+    body, tools);
+  section.classList.add('payroll-batches');
+  clear(container).append(section);
+}
 
 /**
  * The automatic run, switched from the screen it affects.
@@ -261,12 +385,20 @@ async function generateFromAttendance(reload) {
 // check and to print, so it reads straight from the payroll rows and
 // changes nothing.
 
-/** The period named in the address, e.g. #payroll-report?period=2026-W49. */
-const reportPeriod = () =>
-  new URLSearchParams(location.hash.split('?')[1] || '').get('period') || '';
+/**
+ * What the address asks for: #payroll-report?period=2026-W49 is the
+ * register; add view=payslips for the payslips, and row=<payroll id> for
+ * one person's alone.
+ */
+const reportParams = () => new URLSearchParams(location.hash.split('?')[1] || '');
 
-export function openPayrollResults(period) {
-  location.hash = period ? `#payroll-report?period=${encodeURIComponent(period)}` : '#payroll-report';
+export function openPayrollResults(period, { view = '', row = '' } = {}) {
+  const params = new URLSearchParams();
+  if (period) params.set('period', period);
+  if (view) params.set('view', view);
+  if (row) params.set('row', row);
+  const query = params.toString();
+  location.hash = query ? `#payroll-report?${query}` : '#payroll-report';
 }
 
 const sum = (rows, pick) => rows.reduce((total, row) => total + Number(pick(row) || 0), 0);
@@ -304,12 +436,21 @@ export async function payrollReportScreen(container, { quiet = false } = {}) {
       return;
     }
 
-    const chosen = periods.find(p => p.label === reportPeriod()) || periods[0];
+    const params = reportParams();
+    const chosen = periods.find(p => p.label === params.get('period')) || periods[0];
     const { data } = await api.list('payroll', {
       period: chosen.label, limit: 1000, order: 'created_at', direction: 'asc'
     });
     const rows = [...data].sort((a, b) =>
       `${a.employee?.last_name} ${a.employee?.first_name}`.localeCompare(`${b.employee?.last_name} ${b.employee?.first_name}`));
+
+    const company = setting('company', {}) || {};
+    const companyName = company.legal_name || company.name || 'KAM TEAM';
+
+    if (params.get('view') === 'payslips') {
+      renderPayslips(container, { periods, chosen, rows, companyName, only: params.get('row') || '' });
+      return;
+    }
 
     const picker = el('select', {
       'aria-label': 'Payroll period',
@@ -320,14 +461,18 @@ export async function payrollReportScreen(container, { quiet = false } = {}) {
     })));
     const tools = el('div', { class: 'tools' }, [
       picker,
-      el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: 'Back to payroll',
+      el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '‹ All batches',
         onclick: () => { location.hash = '#payroll'; } }),
+      can('payroll', 'write') ? el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: 'Edit rows',
+        title: 'Change, release or archive the rows in this batch',
+        onclick: () => openBatchRows(chosen.label) }) : null,
+      el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: 'Payslips',
+        title: 'One payslip per employee, one to a page',
+        onclick: () => openPayrollResults(chosen.label, { view: 'payslips' }) }),
       el('button', { class: 'btn btn-primary btn-sm', type: 'button', text: 'Print',
         onclick: () => window.print() })
     ]);
 
-    const company = setting('company', {}) || {};
-    const companyName = company.legal_name || company.name || 'KAM TEAM';
     const totals = {
       regular: sum(rows, r => Number(r.onsite_hours_per_week || 0) + Number(r.wfh_hours_per_week || 0)),
       overtimeHours: sum(rows, r => r.overtime_hours),
@@ -351,7 +496,7 @@ export async function payrollReportScreen(container, { quiet = false } = {}) {
       el('thead', {}, el('tr', {}, [
         ['#'], ['Employee'], ['Category'], ['Basis'], ['Regular h', 'right'], ['OT h', 'right'],
         ['Base pay', 'right'], ['Overtime', 'right'], ['Bonus', 'right'], ['Gross', 'right'],
-        ['Deductions', 'right'], ['Contributions', 'right'], ['Net pay', 'right'], ['Status']
+        ['Deductions', 'right'], ['Contributions', 'right'], ['Net pay', 'right'], ['Status'], ['', 'no-print']
       ].map(([label, align]) => el('th', { text: label, class: align || null })))),
       el('tbody', {}, rows.map((row, index) => el('tr', {}, [
         el('td', { class: 'muted', text: String(index + 1) }),
@@ -370,7 +515,11 @@ export async function payrollReportScreen(container, { quiet = false } = {}) {
         money(row.deductions),
         money(row.benefits_total),
         el('td', { class: 'right' }, el('strong', { text: fmt.money(row.final_salary) })),
-        el('td', {}, [badge(row.status), row.portal_released ? el('small', { class: 'muted', text: ' released' }) : null])
+        el('td', {}, [badge(row.status), row.portal_released ? el('small', { class: 'muted', text: ' released' }) : null]),
+        el('td', { class: 'no-print' }, el('button', {
+          class: 'btn btn-ghost btn-sm', type: 'button', text: 'Payslip',
+          onclick: () => openPayrollResults(chosen.label, { view: 'payslips', row: row.id })
+        }))
       ]))),
       el('tfoot', {}, el('tr', {}, [
         el('td', {}),
@@ -380,7 +529,8 @@ export async function payrollReportScreen(container, { quiet = false } = {}) {
         money(totals.base), money(totals.overtime), money(totals.bonus), money(totals.gross),
         money(totals.deductions), money(totals.contributions),
         el('td', { class: 'right' }, el('strong', { text: fmt.money(totals.net) })),
-        el('td', {})
+        el('td', {}),
+        el('td', { class: 'no-print' })
       ]))
     ]));
 
@@ -420,6 +570,159 @@ export async function payrollReportScreen(container, { quiet = false } = {}) {
   } catch (error) {
     clear(container).append(el('p', { class: 'form-error', text: error.message }));
   }
+}
+
+// ------------------------------- payslips -------------------------------
+// The same rows, one person to a page. Every line is read from the payroll
+// row as the database computed it, and split so the lines add up to the
+// stored totals to the cent.
+
+const PAID_AS = { Weekly: 'Weekly', Biweekly: 'Every two weeks', Monthly: 'Monthly' };
+
+/** Earnings lines: [description, amount]. They sum to base pay + overtime + bonus. */
+function earningsOf(row) {
+  const lines = [];
+  const base = Number(row.base_salary || 0);
+  if (row.employee_category === 'Team Leader') {
+    lines.push(['Fixed amount', base]);
+  } else if (String(row.employee_category).endsWith('Trainee')) {
+    lines.push([`Training allowance · ${row.trainee_paid_days} day(s) × ${fmt.money(row.trainee_daily_rate)}`, base]);
+  } else {
+    const onsiteHours = Number(row.onsite_hours_per_week || 0);
+    const wfhHours = Number(row.wfh_hours_per_week || 0);
+    // Rounded once, as the database rounds the sum; the work-from-home line
+    // takes the remainder so the two never disagree with base pay by a cent.
+    const onsite = wfhHours ? Math.round(onsiteHours * Number(row.onsite_rate_per_hour || 0) * 100) / 100 : base;
+    if (onsiteHours || !wfhHours) {
+      lines.push([`On-site · ${hours(onsiteHours)}h × ${fmt.money(row.onsite_rate_per_hour)}`, onsite]);
+    }
+    if (wfhHours) {
+      lines.push([`Work from home · ${hours(wfhHours)}h × ${fmt.money(row.wfh_rate_per_hour)}`, base - onsite]);
+    }
+  }
+  if (Number(row.overtime_hours || 0) || Number(row.overtime || 0)) {
+    lines.push([`Overtime · ${hours(row.overtime_hours)}h × ${fmt.money(row.overtime_rate_per_hour)}`, Number(row.overtime || 0)]);
+  }
+  if (Number(row.bonus || 0)) lines.push(['Bonus', Number(row.bonus)]);
+  return lines;
+}
+
+/**
+ * Deduction lines, chosen the way the payroll trigger chooses them: the
+ * ticked contributions; failing any, every contribution with an amount;
+ * failing that, the single "benefits" figure. Then other deductions.
+ */
+function deductionsOf(row) {
+  const contributions = [
+    ['SSS', row.benefit_sss, row.benefit_sss_selected],
+    ['Pag-IBIG', row.benefit_pagibig, row.benefit_pagibig_selected],
+    ['PhilHealth', row.benefit_philhealth, row.benefit_philhealth_selected]
+  ].map(([label, amount, ticked]) => [label, Number(amount || 0), Boolean(ticked)]);
+
+  let lines = contributions.filter(([, amount, ticked]) => ticked && amount).map(([l, a]) => [l, a]);
+  if (!lines.length) lines = contributions.filter(([, amount]) => amount).map(([l, a]) => [l, a]);
+  if (!lines.length && Number(row.benefits || 0)) lines = [['Benefits', Number(row.benefits)]];
+  if (Number(row.deductions || 0)) lines.push(['Other deductions', Number(row.deductions)]);
+  return lines;
+}
+
+function payslipFor(row, { chosen, companyName }) {
+  const employee = row.employee || {};
+  const earnings = earningsOf(row);
+  const deductions = deductionsOf(row);
+  const totalDeductions = Number(row.deductions || 0) + Number(row.benefits_total || 0);
+  const final = ['Ready', 'Sent to Finance', 'Paid'].includes(row.status);
+
+  const lineTable = (title, lines, totalLabel, total) => el('table', { class: 'payslip-lines' }, [
+    el('thead', {}, el('tr', {}, [el('th', { text: title }), el('th', { class: 'right', text: 'Amount' })])),
+    el('tbody', {}, lines.length
+      ? lines.map(([label, amount]) => el('tr', {}, [el('td', { text: label }), el('td', { class: 'right', text: fmt.money(amount) })]))
+      : el('tr', {}, [el('td', { class: 'muted', text: 'None' }), el('td', { class: 'right', text: fmt.money(0) })])),
+    el('tfoot', {}, el('tr', {}, [el('td', { text: totalLabel }), el('td', { class: 'right', text: fmt.money(total) })]))
+  ]);
+
+  const field = (label, value) => el('div', { class: 'payslip-field' }, [
+    el('span', { class: 'muted', text: label }), el('strong', { text: fmt.text(value) })
+  ]);
+
+  return el('article', { class: 'payslip' }, [
+    final ? null : el('p', { class: 'payslip-draft', text: `${row.status} — not final until it is marked Ready` }),
+    el('header', { class: 'payslip-head' }, [
+      el('div', {}, [
+        el('p', { class: 'report-company', text: companyName }),
+        el('h2', { text: 'Payslip' })
+      ]),
+      el('div', { class: 'payslip-period' }, [
+        el('strong', { text: chosen.label }),
+        el('span', { text: row.week_start ? `${fmt.date(row.week_start)} – ${fmt.date(row.week_end)}` : '' })
+      ])
+    ]),
+    el('div', { class: 'payslip-fields' }, [
+      field('Employee', fmt.name(employee)),
+      field('Employee no.', employee.employee_no),
+      field('Department', employee.department),
+      field('Position', employee.position),
+      field('Category', row.employee_category),
+      field('Paid', PAID_AS[row.pay_frequency] || row.pay_frequency)
+    ]),
+    el('div', { class: 'payslip-columns' }, [
+      lineTable('Earnings', earnings, 'Gross pay', gross(row)),
+      lineTable('Deductions', deductions, 'Total deductions', totalDeductions)
+    ]),
+    el('div', { class: 'payslip-net' }, [
+      el('span', { text: 'Net pay' }),
+      el('strong', { text: fmt.money(row.final_salary) })
+    ]),
+    el('p', { class: 'muted payslip-note', text:
+      `Rates from the compensation rules in force from ${fmt.date(row.payroll_rules_effective_from)}. `
+      + `Printed ${fmt.dateTime(new Date())}.` }),
+    el('div', { class: 'signatures payslip-signatures' }, [
+      el('div', { class: 'signature' }, [el('span', { class: 'signature-line' }), el('span', { text: 'Received by (employee) / date' })]),
+      el('div', { class: 'signature' }, [el('span', { class: 'signature-line' }), el('span', { text: 'Authorized by' })])
+    ])
+  ]);
+}
+
+function renderPayslips(container, { periods, chosen, rows, companyName, only }) {
+  const shown = only ? rows.filter(row => row.id === only) : rows;
+
+  const periodPicker = el('select', {
+    'aria-label': 'Payroll period',
+    onchange: event => openPayrollResults(event.target.value, { view: 'payslips' })
+  }, periods.map(p => el('option', { value: p.label, text: p.label, selected: p.label === chosen.label })));
+
+  const personPicker = el('select', {
+    'aria-label': 'Employee',
+    onchange: event => openPayrollResults(chosen.label, { view: 'payslips', row: event.target.value })
+  }, [
+    el('option', { value: '', text: `Everyone (${rows.length})`, selected: !only }),
+    ...rows.map(row => el('option', {
+      value: row.id, text: `${fmt.name(row.employee)} (${row.employee?.employee_no || '—'})`, selected: row.id === only
+    }))
+  ]);
+
+  const tools = el('div', { class: 'tools' }, [
+    periodPicker,
+    personPicker,
+    el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: 'Register',
+      onclick: () => openPayrollResults(chosen.label) }),
+    el('button', { class: 'btn btn-primary btn-sm', type: 'button',
+      text: shown.length === 1 ? 'Print payslip' : `Print ${shown.length} payslips`,
+      onclick: () => window.print() })
+  ]);
+
+  // The toolbar is for the screen; on paper only the payslips are wanted.
+  const toolbar = card(`Payslips — ${chosen.label}`,
+    shown.length === 1 ? 'One payslip, printed on its own page.'
+      : 'One payslip per employee, each printed on its own page.', null, tools);
+  toolbar.classList.add('no-print');
+
+  container.append(
+    toolbar,
+    shown.length
+      ? el('div', { class: 'payslips' }, shown.map(row => payslipFor(row, { chosen, companyName })))
+      : el('p', { class: 'empty', text: 'That payslip is not in this period.' })
+  );
 }
 
 // -------------------------- compensation rules -------------------------
