@@ -453,6 +453,48 @@ test('accounts', 'the SQL seed is safe to run twice', () => {
   }
 });
 
+const employeeScript = fs.readFileSync(path.join(ROOT, 'scripts', 'seed-employee-accounts.js'), 'utf8');
+/** The EMP- numbers in the list that follows `name`, up to its closing bracket. */
+const listOf = (text, name) => {
+  const start = text.indexOf(name);
+  if (start < 0) return [];
+  const open = text.slice(start).search(/(array\[|= \[)/);
+  if (open < 0) return [];
+  const body = text.slice(start + open, text.indexOf(']', start + open + 7));
+  return [...body.matchAll(/'(EMP-\d+)'/g)].map(([, number]) => number);
+};
+
+test('accounts', 'both seeds give portal sign-ins to the same employees, and only them', () => {
+  const inSql = listOf(seedSql, 'portal_employees');
+  const inScript = listOf(employeeScript, 'PORTAL_EMPLOYEES');
+  assert.ok(inSql.length, 'seed.sql should name the employees who get a sign-in');
+  assert.deepStrictEqual(inSql, inScript, 'seed.sql and the script disagree on who gets a sign-in');
+  // The earlier version handed one to every active employee; that is what
+  // gave the demonstration records accounts nobody asked for.
+  assert.doesNotMatch(seedSql, /e\.status = 'Active'\s+and not exists/,
+    'employee sign-ins must come from the list, not from every active employee');
+});
+
+test('accounts', 'seed.sql creates exactly the listed employees, all on the payroll', () => {
+  const seeded = [...seedSql.matchAll(/\('11111111-[0-9a-f-]+','(EMP-\d+)','[^']*','[^']*','([^']+)','[^']*','[^']*','[^']*','([^']+)'/g)];
+  const numbers = seeded.map(([, number]) => number);
+  // Everyone with a sign-in, plus EMP-1017 who signs in as `siedel`.
+  assert.deepStrictEqual(numbers, [...listOf(seedSql, 'portal_employees'), 'EMP-1017']);
+  for (const [, number, email, status] of seeded) {
+    assert.doesNotMatch(email, /@example\.com$/, `${number} is a demonstration record`);
+    // generate_payroll_rows covers these statuses; anything else is left off.
+    assert.ok(['Active', 'Probationary', 'On Leave', 'Contractual', 'Intern'].includes(status),
+      `${number} would not appear on the payroll as ${status}`);
+  }
+});
+
+test('accounts', 'an employee who has a sign-in can still be deleted', () => {
+  assert.match(sql, /before delete on public\.employees[\s\S]*?app\.close_accounts_of_deleted_employee/,
+    'deleting the record would null the link an Employee account must keep');
+  assert.match(sql, /function app\.close_accounts_of_deleted_employee[\s\S]*?'Disabled'/,
+    'the account left behind must be disabled, not left able to sign in');
+});
+
 test('accounts', 'the seed password exists in one place only, and is overridable', () => {
   // Read the default out of the script rather than repeating it here: one
   // copy in the repository is the point of this test.

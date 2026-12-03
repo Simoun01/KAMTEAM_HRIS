@@ -3,7 +3,7 @@
 /**
  * Gives employees their own sign-in.
  *
- *   npm run seed:employees                 every active employee without one
+ *   npm run seed:employees                 the employees listed in PORTAL_EMPLOYEES
  *   npm run seed:employees -- EMP-1006 …   only the ones named
  *
  * An employee record and an account are two different things: the record is
@@ -11,6 +11,11 @@
  * the second for each of the first, as role Employee, linked to the record —
  * which is what the self-service portal reads to decide whose attendance,
  * payslips and leave it shows.
+ *
+ * The sign-in is the address registered on the employee record, and the
+ * username is that address up to the @: james.lagatic@kamteam.ph signs in
+ * as james.lagatic. Only HR administrators (scripts/seed-accounts.js) sign
+ * in under names of their own.
  *
  * It is safe to re-run. An employee who already has an account is left
  * exactly as they are, password included, and reported as already done;
@@ -24,19 +29,29 @@
  * Flags:
  *   --force-change   require each account to choose a new password at first
  *                    sign-in (recommended once these leave a test system)
- *   --include-inactive  also cover employees who are not Active
  *   --dry-run        print what would happen and change nothing
  */
 const { adminClient } = require('../src/lib/supabase');
 
+/**
+ * Who gets a portal sign-in. Kept in step with the list in supabase/seed.sql:
+ * the people on the Employees screen, and nobody else. Siedel Cabrales
+ * (EMP-1017) is not here: scripts/seed-accounts.js already provides the
+ * `siedel` sign-in, linked to that record.
+ */
+const PORTAL_EMPLOYEES = [
+  'EMP-1006', 'EMP-1007', 'EMP-1008', 'EMP-1009', 'EMP-1010',
+  'EMP-1011', 'EMP-1012', 'EMP-1014', 'EMP-1015', 'EMP-1016'
+];
+
 const PASSWORD = process.env.SEED_PASSWORD || 'Numbers20:20';
 const FLAGS = new Set(process.argv.slice(2).filter(argument => argument.startsWith('--')));
-const TARGETS = process.argv.slice(2)
+const NAMED = process.argv.slice(2)
   .filter(argument => !argument.startsWith('--'))
   .map(argument => argument.trim().toLowerCase());
+const TARGETS = NAMED.length ? NAMED : PORTAL_EMPLOYEES.map(number => number.toLowerCase());
 
 const forceChange = FLAGS.has('--force-change');
-const includeInactive = FLAGS.has('--include-inactive');
 const dryRun = FLAGS.has('--dry-run');
 
 const admin = adminClient();
@@ -147,21 +162,16 @@ async function provision(employee, username) {
 }
 
 async function main() {
-  let query = admin
+  const { data: employees, error } = await admin
     .from('employees')
     .select('id, employee_no, first_name, last_name, email, status')
     .is('archived_at', null)
     .order('employee_no');
-  if (!includeInactive) query = query.eq('status', 'Active');
-
-  const { data: employees, error } = await query;
   if (error) throw new Error(`Could not read the employee list: ${error.message}`);
 
-  const chosen = TARGETS.length
-    ? employees.filter(employee =>
-        TARGETS.includes(employee.employee_no.toLowerCase()) ||
-        TARGETS.includes(String(employee.email).toLowerCase()))
-    : employees;
+  const chosen = employees.filter(employee =>
+    TARGETS.includes(employee.employee_no.toLowerCase()) ||
+    TARGETS.includes(String(employee.email).toLowerCase()));
 
   const missed = TARGETS.filter(target => !chosen.some(employee =>
     employee.employee_no.toLowerCase() === target || String(employee.email).toLowerCase() === target));
