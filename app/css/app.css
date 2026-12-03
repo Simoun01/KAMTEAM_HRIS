@@ -518,7 +518,8 @@ tbody tr:hover td { background: var(--surface-2); }
 }
 .payroll-report .stat-grid { margin-bottom: 14px; }
 .register td, .register th { white-space: nowrap; }
-.register td:nth-child(2), .register td:nth-child(4) { white-space: normal; }
+.register td:nth-child(3) { white-space: normal; }
+.payroll-report .register th, .payroll-report .register td { padding: 8px 7px; }
 .register tfoot td {
   border-top: 2px solid var(--text); font-weight: 700; padding-top: 10px;
 }
@@ -578,9 +579,30 @@ tbody tr:hover td { background: var(--surface-2); }
 .payslip-note { margin: 10px 0 0; font-size: 12px; }
 .payslip-signatures { grid-template-columns: 1fr 1fr; margin-top: 36px; }
 
-/* Landscape for the register only: fourteen columns do not fit upright. */
-@page payroll-register { size: A4 landscape; margin: 10mm; }
-@page payslip { size: A4 portrait; margin: 14mm; }
+/* The register's controls, on screen only. */
+.batch-bar { gap: 8px; margin: 0 0 12px; }
+.batch-bar select, .status-select { padding: 4px 8px; font-size: 13px; }
+.status-select { min-width: 124px; }
+.nowrap { white-space: nowrap; }
+.print-cell { display: none; }
+.certification { margin: 14px 0 0; font-size: 13px; line-height: 1.5; }
+
+/* Signature blocks: role, a line to sign on, the printed name, a caption. */
+.signature-role { font-weight: 600; }
+.payroll-report .signature-name {
+  font-weight: 700; text-transform: uppercase; text-align: center;
+  padding-top: 30px; border-bottom: 1px solid var(--text); min-height: 1.2em;
+}
+.payroll-report .signature-caption { text-align: center; }
+.signature-caption { font-size: 11px; color: var(--text-muted); }
+
+/*
+ * Margins are zero and the pages pad themselves instead: with no margin
+ * there is nowhere for the browser to print its own date, title, address
+ * and page number, which have no place on a payroll document.
+ */
+@page payroll-register { size: A4 landscape; margin: 0; }
+@page payslip { size: A4 portrait; margin: 0; }
 
 @media print {
   .sidebar, .topbar, .tools, .inline-tools, .row-actions, .pager, .toast { display: none !important; }
@@ -592,33 +614,87 @@ tbody tr:hover td { background: var(--surface-2); }
   .app-shell { display: block; }
   .content { padding: 0; }
 
-  .payroll-report { page: payroll-register; break-inside: auto; border: 0; padding: 0; }
-  .payroll-report, .payroll-report * { color: #000 !important; }
-  .payroll-report .table-wrap { overflow: visible; border-color: #999; }
-  .payroll-report table { font-size: 10.5px; }
-  .payroll-report th, .payroll-report td { padding: 5px 6px; }
-  .payroll-report thead { display: table-header-group; } /* repeats on every page */
-  .payroll-report tr { break-inside: avoid; }
-  .payroll-report .badge { background: none !important; border: 0; padding: 0; }
-  .payroll-report .stat { border-color: #999; }
-  .signatures { break-inside: avoid; }
   .no-print { display: none !important; }
   .print-only { display: block; }
+  .print-cell { display: table-cell; }
 
-  .payroll-batches { page: payroll-register; break-inside: auto; border: 0; padding: 0; }
+  /* ------------------------ payroll register ------------------------
+     One landscape page: a formal heading, a ruled table with a column to
+     sign in, the total in words, and three signature blocks. */
+  .payroll-report {
+    page: payroll-register; break-inside: auto; border: 0; border-radius: 0;
+    padding: 11mm 12mm 9mm; font-family: Arial, Helvetica, sans-serif;
+  }
+  .payroll-report, .payroll-report * { color: #000 !important; }
+  .payroll-report .card-head, .payroll-report .stat-grid { display: none !important; }
+
+  .formal-head { text-align: center; margin-bottom: 4mm; position: relative; }
+  .formal-head p { margin: 0; }
+  .formal-company { font-size: 13pt; font-weight: 700; letter-spacing: .04em; }
+  .formal-title { font-size: 12pt; font-weight: 700; letter-spacing: .14em; margin-top: 1mm !important; }
+  .formal-period { font-size: 9.5pt; margin-top: .5mm !important; }
+  .formal-meta {
+    display: flex; justify-content: space-between; gap: 6mm; margin-top: 3mm;
+    padding-top: 1.5mm; border-top: .6pt solid #000; font-size: 8pt; text-align: left;
+  }
+  .formal-stamp {
+    position: absolute; top: 0; right: 0; padding: 1mm 2.5mm; border: 1.2pt solid #000;
+    font-size: 8.5pt; font-weight: 700; letter-spacing: .08em;
+  }
+
+  .payroll-report .table-wrap { overflow: visible; border: 0; border-radius: 0; }
+  .payroll-report table.register { border-collapse: collapse; width: 100%; font-size: 8.5pt; }
+  .payroll-report .register th, .payroll-report .register td {
+    border: .6pt solid #000; padding: 1.3mm 1.6mm; vertical-align: middle; white-space: nowrap;
+  }
+  .payroll-report .register th {
+    background: #e8e8e8 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact;
+    font-size: 7.2pt; font-weight: 700; text-transform: uppercase; letter-spacing: .03em;
+    text-align: center;
+  }
+  .payroll-report .register .cell-person strong { font-weight: 600; }
+  .payroll-report .register tbody td { height: 7.2mm; }
+  .payroll-report .register .sig-cell { width: 34mm; }
+  .payroll-report thead { display: table-header-group; }
+  /* The totals belong once, at the end, not at the foot of every page. */
+  .payroll-report tfoot { display: table-row-group; }
+  .payroll-report tfoot td { font-weight: 700; border-top: 1.6pt double #000; }
+  .payroll-report tr { break-inside: avoid; }
+
+  .payroll-report .certification { font-size: 8.5pt; margin-top: 3.5mm; line-height: 1.4; }
+  .payroll-report .signatures { margin-top: 9mm; gap: 14mm; break-inside: avoid; }
+  .payroll-report .signature { font-size: 8.5pt; gap: 1mm; }
+  .payroll-report .signature-name { padding-top: 10mm; border-bottom: .8pt solid #000; }
+  .payroll-report .signature-caption { font-size: 7pt; }
+
+  /* A longer batch closes up so it still fits on the one page. */
+  .payroll-report.density-compact .register tbody td { height: 5.4mm; padding: .7mm 1.4mm; }
+  .payroll-report.density-compact table.register { font-size: 8pt; }
+  .payroll-report.density-dense .register tbody td { height: 4.2mm; padding: .35mm 1.2mm; }
+  .payroll-report.density-dense table.register { font-size: 7pt; }
+  .payroll-report.density-dense .signatures { margin-top: 6mm; }
+
+  /* --------------------------- batch totals --------------------------- */
+  .payroll-batches {
+    page: payroll-register; break-inside: auto; border: 0; border-radius: 0;
+    padding: 11mm 12mm 9mm; font-family: Arial, Helvetica, sans-serif;
+  }
   .payroll-batches .card-head p { display: none; }
   .payroll-batches, .payroll-batches * { color: #000 !important; }
   .payroll-batches .table-wrap { overflow: visible; border-color: #999; }
   .payroll-batches table { font-size: 10.5px; }
   .payroll-batches th, .payroll-batches td { padding: 5px 6px; }
   .payroll-batches thead { display: table-header-group; }
+  .payroll-batches tfoot { display: table-row-group; }
   .payroll-batches tr { break-inside: avoid; }
   .payroll-batches .badge { background: none !important; border: 0; padding: 0; }
 
+  /* ------------------------------ payslips ----------------------------- */
   .payslips { display: block; }
   .payslip {
     page: payslip; break-after: page; break-inside: avoid;
-    border: 0; border-radius: 0; padding: 0; max-width: none;
+    border: 0; border-radius: 0; padding: 14mm 15mm; max-width: none;
+    font-family: Arial, Helvetica, sans-serif;
   }
   .payslip:last-child { break-after: auto; }
   .payslip, .payslip * { color: #000 !important; }

@@ -405,16 +405,43 @@ const sum = (rows, pick) => rows.reduce((total, row) => total + Number(pick(row)
 const hours = value => `${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 const gross = row => Number(row.base_salary || 0) + Number(row.overtime || 0) + Number(row.bonus || 0);
 
-/** What the base pay was worked out from, in the row's own terms. */
-function basisOf(row) {
-  if (row.employee_category === 'Team Leader') return 'Fixed amount';
-  if (String(row.employee_category).endsWith('Trainee')) {
-    return `${row.trainee_paid_days} day(s) @ ${fmt.money(row.trainee_daily_rate)}`;
-  }
+/** A batch prints as final only when every row in it has got this far. */
+const FINAL_STATUSES = ['Ready', 'Sent to Finance', 'Paid'];
+
+const ONES = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten',
+  'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+const TENS = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+
+/** 0 to 999 in words. */
+function hundredsInWords(value) {
+  const hundred = Math.floor(value / 100);
+  const rest = value % 100;
   const parts = [];
-  if (Number(row.onsite_hours_per_week)) parts.push(`${hours(row.onsite_hours_per_week)}h on-site`);
-  if (Number(row.wfh_hours_per_week)) parts.push(`${hours(row.wfh_hours_per_week)}h WFH`);
-  return parts.join(' · ') || 'No hours';
+  if (hundred) parts.push(`${ONES[hundred]} Hundred`);
+  if (rest >= 20) parts.push(TENS[Math.floor(rest / 10)] + (rest % 10 ? `-${ONES[rest % 10]}` : ''));
+  else if (rest) parts.push(ONES[rest]);
+  return parts.join(' ');
+}
+
+/**
+ * An amount the way a payroll certification writes it:
+ * 36000.5 → "Thirty-Six Thousand Pesos and 50/100 Only".
+ */
+export function pesosInWords(amount) {
+  const centavos = Math.round(Math.abs(Number(amount || 0)) * 100);
+  let pesos = Math.floor(centavos / 100);
+  const cents = centavos % 100;
+  if (!pesos && !cents) return 'Zero Pesos Only';
+
+  const words = [];
+  for (const [size, name] of [[1e9, 'Billion'], [1e6, 'Million'], [1e3, 'Thousand'], [1, '']]) {
+    const chunk = Math.floor(pesos / size);
+    if (chunk) words.push(`${hundredsInWords(chunk)}${name ? ` ${name}` : ''}`);
+    pesos %= size;
+  }
+  const whole = Math.floor(centavos / 100);
+  const pesoText = words.length ? `${words.join(' ')} ${whole === 1 ? 'Peso' : 'Pesos'}` : 'Zero Pesos';
+  return cents ? `${pesoText} and ${String(cents).padStart(2, '0')}/100 Only` : `${pesoText} Only`;
 }
 
 export async function payrollReportScreen(container, { quiet = false } = {}) {
@@ -488,24 +515,86 @@ export async function payrollReportScreen(container, { quiet = false } = {}) {
       .map(status => [status, rows.filter(r => r.status === status).length])
       .filter(([, count]) => count)
       .map(([status, count]) => `${count} ${status}`).join(' · ');
+    const allFinal = rows.length > 0 && rows.every(r => FINAL_STATUSES.includes(r.status));
+    const preparer = state.user?.name || state.user?.email || '';
+    const editable = can('payroll', 'write');
+    const redraw = () => payrollReportScreen(container, { quiet: true });
 
     const money = value => el('td', { class: 'right', text: fmt.money(value) });
     const number = value => el('td', { class: 'right', text: hours(value) });
 
+    // One person's status, changed where it is read. The register redraws
+    // from the database afterwards, so the totals and counts follow.
+    const statusCell = row => {
+      if (!editable) return [badge(row.status)];
+      const select = el('select', {
+        class: 'status-select', 'aria-label': `Status for ${fmt.name(row.employee)}`,
+        onchange: async event => {
+          const next = event.target.value;
+          try {
+            await api.update('payroll', row.id, { status: next });
+            toast(`${fmt.name(row.employee)}: ${next}`, 'good');
+          } catch (error) {
+            toastError(error);
+          }
+          redraw();
+        }
+      }, PAYROLL_STATUS.map(status => el('option', { value: status, text: status, selected: status === row.status })));
+      return [select];
+    };
+
+    // The whole batch moved at once, optionally only the rows in one status:
+    // "every Draft to Ready" is the usual step before release.
+    const batchBar = editable ? (() => {
+      const to = el('select', { 'aria-label': 'New status' },
+        PAYROLL_STATUS.map(status => el('option', { value: status, text: status, selected: status === 'Ready' })));
+      const from = el('select', { 'aria-label': 'Only rows that are' }, [
+        el('option', { value: '', text: 'every row' }),
+        ...PAYROLL_STATUS.map(status => el('option', { value: status, text: `rows now ${status}` }))
+      ]);
+      const apply = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: 'Apply',
+        onclick: async () => {
+          const target = from.value ? `every row now ${from.value}` : 'every row';
+          const ok = await confirmAction({
+            title: `Set ${target} to ${to.value}?`,
+            message: `This changes ${target} in ${chosen.label}. Each change is recorded in the audit trail.`,
+            confirmLabel: `Set to ${to.value}`, tone: 'primary'
+          });
+          if (!ok) return;
+          try {
+            const body = { period: chosen.label, status: to.value };
+            if (from.value) body.from_status = from.value;
+            const { data: result } = await api.post('/api/payroll/batches/status', body);
+            toast(result.changed
+              ? `${result.changed} row(s) set to ${result.status}`
+              : `Nothing to change: no matching row was in another status`, result.changed ? 'good' : 'warn');
+          } catch (error) {
+            toastError(error);
+          }
+          redraw();
+        } });
+      return el('div', { class: 'inline-tools batch-bar no-print' }, [
+        el('strong', { text: 'Status for this batch:' }),
+        el('span', { class: 'muted', text: 'set' }), from, el('span', { class: 'muted', text: 'to' }), to, apply
+      ]);
+    })() : null;
+
+    const head = (label, cls = '') => el('th', { text: label, class: cls || null });
     const register = el('div', { class: 'table-wrap' }, el('table', { class: 'register' }, [
       el('thead', {}, el('tr', {}, [
-        ['#'], ['Employee'], ['Category'], ['Basis'], ['Regular h', 'right'], ['OT h', 'right'],
-        ['Base pay', 'right'], ['Overtime', 'right'], ['Bonus', 'right'], ['Gross', 'right'],
-        ['Deductions', 'right'], ['Contributions', 'right'], ['Net pay', 'right'], ['Status'], ['', 'no-print']
-      ].map(([label, align]) => el('th', { text: label, class: align || null })))),
+        head('No.'), head('Emp. no.'), head('Name of employee'), head('Category'),
+        head('Reg. hrs', 'right'), head('OT hrs', 'right'), head('Basic pay', 'right'), head('Overtime', 'right'),
+        head('Bonus', 'right'), head('Gross pay', 'right'), head('Deductions', 'right'), head('Contrib.', 'right'),
+        head('Net pay', 'right'), head('Status', 'no-print'), head('Signature', 'print-cell sig-cell'), head('', 'no-print')
+      ])),
       el('tbody', {}, rows.map((row, index) => el('tr', {}, [
         el('td', { class: 'muted', text: String(index + 1) }),
+        el('td', { class: 'nowrap', text: row.employee?.employee_no || '—' }),
         el('td', {}, el('div', { class: 'cell-person' }, [
           el('strong', { text: fmt.name(row.employee) }),
-          el('small', { text: [row.employee?.employee_no, row.employee?.department].filter(Boolean).join(' · ') })
+          el('small', { class: 'no-print', text: row.employee?.department || '' })
         ])),
         el('td', { text: row.employee_category }),
-        el('td', { class: 'muted', text: basisOf(row) }),
         number(Number(row.onsite_hours_per_week || 0) + Number(row.wfh_hours_per_week || 0)),
         number(row.overtime_hours),
         money(row.base_salary),
@@ -515,56 +604,93 @@ export async function payrollReportScreen(container, { quiet = false } = {}) {
         money(row.deductions),
         money(row.benefits_total),
         el('td', { class: 'right' }, el('strong', { text: fmt.money(row.final_salary) })),
-        el('td', {}, [badge(row.status), row.portal_released ? el('small', { class: 'muted', text: ' released' }) : null]),
+        el('td', { class: 'no-print' }, [
+          ...statusCell(row),
+          row.portal_released ? el('small', { class: 'muted', text: ' released' }) : null
+        ]),
+        el('td', { class: 'print-cell sig-cell' }),
         el('td', { class: 'no-print' }, el('button', {
           class: 'btn btn-ghost btn-sm', type: 'button', text: 'Payslip',
           onclick: () => openPayrollResults(chosen.label, { view: 'payslips', row: row.id })
         }))
       ]))),
       el('tfoot', {}, el('tr', {}, [
+        el('td', { colspan: '3', text: `TOTAL — ${rows.length} employee(s)` }),
         el('td', {}),
-        el('td', { text: `Total · ${rows.length} employee(s)` }),
-        el('td', {}), el('td', {}),
         number(totals.regular), number(totals.overtimeHours),
         money(totals.base), money(totals.overtime), money(totals.bonus), money(totals.gross),
         money(totals.deductions), money(totals.contributions),
         el('td', { class: 'right' }, el('strong', { text: fmt.money(totals.net) })),
-        el('td', {}),
+        el('td', { class: 'no-print' }),
+        el('td', { class: 'print-cell sig-cell' }),
         el('td', { class: 'no-print' })
       ]))
     ]));
 
-    const signature = label => el('div', { class: 'signature' }, [
-      el('span', { class: 'signature-line' }),
-      el('span', { text: label })
+    const longDate = value => value
+      ? new Date(`${value}T00:00:00`).toLocaleDateString('en-PH', { year: 'numeric', month: 'long', day: 'numeric' })
+      : '';
+    const periodText = chosen.start
+      ? `For the period ${longDate(chosen.start)} to ${longDate(chosen.end)}`
+      : `Payroll period ${chosen.label}`;
+
+    // Shown on paper only: the heading a payroll register carries.
+    const formalHead = el('div', { class: 'formal-head print-only' }, [
+      el('p', { class: 'formal-company', text: companyName.toUpperCase() }),
+      el('p', { class: 'formal-title', text: 'PAYROLL REGISTER' }),
+      el('p', { class: 'formal-period', text: periodText }),
+      el('div', { class: 'formal-meta' }, [
+        el('span', { text: `Batch: ${chosen.label}` }),
+        el('span', { text: `Employees: ${rows.length}` }),
+        el('span', { text: `Status: ${byStatus || '—'}` }),
+        el('span', { text: `Printed: ${fmt.dateTime(new Date())}${preparer ? ` by ${preparer}` : ''}` })
+      ]),
+      allFinal ? null : el('p', { class: 'formal-stamp', text: 'DRAFT — NOT FOR PAYMENT' })
     ]);
 
-    container.append(el('section', { class: 'card payroll-report' }, [
+    const certification = el('p', { class: 'certification' }, [
+      el('strong', { text: 'CERTIFIED CORRECT: ' }),
+      `This payroll covers ${rows.length} employee(s) ${chosen.start ? `for the period ${longDate(chosen.start)} to ${longDate(chosen.end)}` : `in batch ${chosen.label}`}, `
+        + `with a total net pay of ${fmt.money(totals.net)} `,
+      el('strong', { text: `(${pesosInWords(totals.net)})` }),
+      '. Net pay = basic pay + overtime + bonus − deductions − contributions, computed by the system from the compensation rules in force for the period.'
+    ]);
+
+    // The name is printed on the line, and the signature goes over it.
+    const signature = (role, name = '') => el('div', { class: 'signature' }, [
+      el('span', { class: 'signature-role', text: role }),
+      el('span', { class: 'signature-name', text: name || ' ' }),
+      el('span', { class: 'signature-caption', text: 'Signature over printed name' })
+    ]);
+
+    const density = rows.length <= 14 ? 'density-normal' : rows.length <= 24 ? 'density-compact' : 'density-dense';
+    container.append(el('section', { class: `card payroll-report ${density}` }, [
       el('header', { class: 'card-head' }, [
         el('div', {}, [
           el('p', { class: 'report-company', text: companyName }),
           el('h2', { text: `Payroll register — ${chosen.label}` }),
           el('p', { text: chosen.start
             ? `Pay period ${fmt.date(chosen.start)} to ${fmt.date(chosen.end)}`
-            : 'Pay period dates not recorded' }),
-          el('p', { class: 'muted', text: `Printed ${fmt.dateTime(new Date())} by ${state.user?.name || state.user?.email || 'HR'}` })
+            : 'Pay period dates not recorded' })
         ]),
         tools
       ]),
+      formalHead,
       el('div', { class: 'stat-grid' }, [
         statTile('Employees paid', rows.length, byStatus),
         statTile('Regular hours', hours(totals.regular), `${hours(totals.overtimeHours)}h overtime`),
-        statTile('Gross pay', fmt.money(totals.gross), 'base + overtime + bonus'),
+        statTile('Gross pay', fmt.money(totals.gross), 'basic + overtime + bonus'),
         statTile('Deductions', fmt.money(totals.deductions + totals.contributions),
           `${fmt.money(totals.contributions)} in contributions`),
         statTile('Net pay', fmt.money(totals.net), 'what is paid out')
       ]),
+      batchBar,
       register,
-      el('p', { class: 'muted report-note', text:
-        'Net pay = base pay + overtime + bonus − deductions − contributions. Rates come from the compensation '
-        + 'rules in force for the period; amounts are computed by the system, not typed.' }),
+      certification,
       el('div', { class: 'signatures' }, [
-        signature('Prepared by'), signature('Checked by'), signature('Approved by')
+        signature('Prepared by:', preparer),
+        signature('Checked by:'),
+        signature('Approved by:')
       ])
     ]));
   } catch (error) {

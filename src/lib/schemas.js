@@ -269,6 +269,12 @@ const accountUpdate = z.strictObject({
 const accountPasswordReset = z.strictObject({ password: password(), must_change_password: z.coerce.boolean().default(true) });
 const leaveDecision = z.strictObject({ status: z.enum(['Approved', 'Rejected', 'Cancelled']), note: text(500).default('') });
 const payrollRelease = z.strictObject({ release: z.coerce.boolean().default(true) });
+/** Sets the status of every live row in one batch, optionally only those in one status now. */
+const payrollBatchStatus = z.strictObject({
+  period: text(40).min(1),
+  status: z.enum(PAYROLL_STATUS),
+  from_status: z.enum(PAYROLL_STATUS).optional()
+});
 
 // Generating a period. The label may be left out, and the database names
 // the period from the cadence in force rather than the browser guessing.
@@ -312,6 +318,6 @@ module.exports = {
   password, username, login, changePassword, employee, attendance, leave, applicant, onboarding,
   payroll, payrollRules, document, performance, announcement, task,
   portalClockIn, portalLeave, portalRequest, portalTask,
-  account, accountUpdate, accountPasswordReset, leaveDecision, payrollRelease, payrollGenerate,
+  account, accountUpdate, accountPasswordReset, leaveDecision, payrollRelease, payrollBatchStatus, payrollGenerate,
   portalRequestDecision, archiveAction, moduleReset, settingUpdate, listQuery
 };

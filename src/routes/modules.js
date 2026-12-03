@@ -262,6 +262,24 @@ payroll.get('/batches', requireAuth, requirePermission('payroll', 'read'), async
 }));
 
 /**
+ * Moves a whole batch to one status — every live row in the period, or only
+ * those currently in `from_status`. One statement through the caller's own
+ * client, so row level security decides, and the audit trigger records
+ * each row that changes, as it would for a change made one at a time.
+ */
+payroll.post('/batches/status', writeLimiter, requireAuth, requirePermission('payroll', 'write'),
+  validateBody(schemas.payrollBatchStatus), asyncRoute(async (req, res) => {
+    let query = req.auth.db.from('payroll')
+      .update({ status: req.body.status })
+      .eq('period', req.body.period)
+      .is('archived_at', null)
+      .neq('status', req.body.status);
+    if (req.body.from_status) query = query.eq('status', req.body.from_status);
+    const changed = unwrap(await query.select('id'), 'Could not change the status of that batch');
+    res.json({ data: { period: req.body.period, status: req.body.status, changed: changed.length } });
+  }));
+
+/**
  * Builds a period's Draft rows. The work is one statement in the database:
  * every employee on the books is covered, amounts are computed by the
  * payroll trigger, and an employee who already has a live row for the
